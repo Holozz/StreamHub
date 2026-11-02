@@ -22,6 +22,8 @@ let socket: WebSocket | null = null
 let heartbeatTimer: number | undefined
 let heartbeatTimeoutTimer: number | undefined
 let reconnectTimer: number | undefined
+let historyTimer: number | undefined
+let loadingHistory = false
 let stopped = false
 let shouldReconnect = true
 
@@ -54,14 +56,32 @@ onBeforeUnmount(() => {
 })
 
 async function loadHistory(afterId = 0) {
+  if (loadingHistory || stopped) return
+  loadingHistory = true
   try {
-    const history = await liveApi.messages(props.roomId, afterId, 100)
-    if (afterId === 0) messages.value = history
-    else appendMessages(history)
+    let cursor = afterId
+    for (let page = 0; page < 20; page++) {
+      const history = await liveApi.messages(props.roomId, cursor, 100)
+      if (stopped) return
+      if (afterId === 0 && page === 0) messages.value = history
+      else appendMessages(history)
+      if (history.length < 100) break
+      cursor = Math.max(...history.map((item) => item.id))
+    }
     await scrollToBottom()
   } catch (err) {
     if (!(err instanceof ApiError) || err.status !== 404) messageApi?.error(err instanceof Error ? err.message : '弹幕历史加载失败')
-  }
+  } finally { loadingHistory = false }
+}
+
+function scheduleHistorySync() {
+  window.clearTimeout(historyTimer)
+  if (stopped || !connected.value) return
+  historyTimer = window.setTimeout(async () => {
+    // Overlap recent messages to tolerate reordering, then deduplicate by ID.
+    await loadHistory(messages.value.at(-100)?.id || messages.value[0]?.id || 0)
+    scheduleHistorySync()
+  }, 30_000 + Math.random() * 10_000)
 }
 
 async function connect() {
@@ -117,6 +137,7 @@ function closeSocket() {
   window.clearInterval(heartbeatTimer)
   window.clearTimeout(heartbeatTimeoutTimer)
   window.clearTimeout(reconnectTimer)
+  window.clearTimeout(historyTimer)
   connecting.value = false
   connected.value = false
   const current = socket
@@ -148,6 +169,8 @@ function handleEvent(event: Record<string, any>, current: WebSocket) {
     connecting.value = false
     reconnectCount.value = 0
     armHeartbeatTimeout(current)
+    void loadHistory(messages.value.at(-1)?.id || 0)
+    scheduleHistorySync()
   } else if (event.type === 'HEARTBEAT_ACK') {
     armHeartbeatTimeout(current)
   } else if (event.type === 'CHAT') {
@@ -161,6 +184,7 @@ function handleEvent(event: Record<string, any>, current: WebSocket) {
 function appendMessages(incoming: ChatMessage[]) {
   const known = new Set(messages.value.map((item) => item.id))
   messages.value.push(...incoming.filter((item) => !known.has(item.id)))
+  messages.value.sort((a, b) => a.id - b.id)
   if (messages.value.length > 200) messages.value.splice(0, messages.value.length - 200)
 }
 

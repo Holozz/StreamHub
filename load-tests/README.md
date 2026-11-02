@@ -1,39 +1,62 @@
-# StreamHub 压测脚本
+# 容量验证
 
-脚本使用 [k6](https://k6.io/)；压测前先启动 Docker 依赖和五个应用，并准备一个处于 ACTIVE 状态的活动。
+压测必须通过实际 API Gateway / Realtime Gateway，使用真实用户 Token 和一次性 Ticket。不再以直连 Live 内部端口、反复开关连接的结果声明生产容量。测试用户和订单只在隔离环境创建。
 
-秒杀接口脚本：
+## 固定环境与记录基线
 
-```powershell
-k6 run load-tests/k6/seckill.js `
-  -e BASE_URL=http://localhost:8088 `
-  -e ACTIVITY_ID=1 `
-  -e ACCESS_TOKEN=$token `
-  -e VUS=100 `
-  -e DURATION=60s
-```
-
-WebSocket 连接脚本：
+1. 独立压测机安装 k6、Node.js 和 Python；慢客户端执行 `npm install --prefix load-tests`（已有前端开发依赖时也可复用其中的 ws）。
+2. 用 `docker-compose.capacity.yml` 固定每实例 CPU、内存及 JVM；应用多副本组合使用现有 HA overlay，完整基础设施演练见 `infra/ha/README.md`。避免被测端和压测端争用同一个 CPU/出口。
+3. 执行 `scripts/check-db-budget.ps1`，初始化监控账号并启用 observability overlay。通过 Grafana 确认所需指标均可见。
+4. 使用 `scripts/capture-baseline.ps1` 保存提交、未提交状态、镜像 ID、容器限制、JVM 参数、连接池及 Prometheus 快照。压力前后各保存一次，并保留全程 Prometheus 时序数据。
+5. 在压测机配置 ACCESS_TOKENS、BASE_URL、WS_URL、SUT_RESOURCES 和时钟同步信息。Token 仅放环境变量，不写入日志、manifest 或仓库。
 
 ```powershell
-k6 run load-tests/k6/websocket.js `
-  -e WS_URL=ws://localhost:8090 `
-  -e ROOM_ID=1 `
-  -e ACCESS_TOKEN=$token `
-  -e VUS=100 `
-  -e DURATION=60s
+docker compose -f docker-compose.yml -f docker-compose.capacity.yml up -d --build
+./scripts/check-db-budget.ps1
+./scripts/capture-baseline.ps1
+$env:BASE_URL='http://target:8089'
+$env:WS_URL='ws://target:8089'
+$env:SUT_RESOURCES='记录机器 CPU/内存、Docker 限额、实例数及部署拓扑'
+# 在受信任的压测机设置 ACCESS_TOKENS，不提交到仓库。
 ```
 
- 记录结果时同时保存 k6 输出和 Prometheus 指标，至少记录测试时间、VUS、持续时间、请求成功率、p95 延迟、WebSocket 握手成功率、广播丢弃计数和数据库/Redis/MQ 资源占用。脚本中的 400、409、429 是业务拒绝或保护结果，不能单独当作系统错误；压测报告需要另外统计业务成功数、库存剩余值和订单最终状态。
+## API 与订单
 
-如果只做本机业务压测，可以让 k6 容器访问 Live 内部端口并使用已有测试用户 ID，避免把会话 Token 注入容器：
+`k6/http.js` 使用 constant-arrival-rate，分别记录 accepted、business_rejected、limited、system_error、幂等回放，以及订单 SUCCESS/FAILED/CLOSED/未完成。成功响应单独计算 p95/p99；轮询订单终态最多 30 秒，PENDING 超时不能算作完成。只有新订单计入订单完成时间，不能把历史幂等结果当作交易吞吐。
 
 ```powershell
-docker run --rm --add-host host.docker.internal:host-gateway `
-  -v ${PWD}/load-tests/k6:/scripts:ro `
-  -e BASE_URL=http://host.docker.internal:8083 `
-  -e ACTIVITY_ID=1 -e USER_IDS=1,2,3,4 -e VUS=20 -e DURATION=30s `
-  grafana/k6:0.53.0 run /scripts/seckill.js
+$env:KIND='gift'
+$env:ROOM_ID='1'
+$env:GIFT_CODE='实际可用礼物代码'
+./load-tests/run-capacity.ps1 -Scenario http -Start 10 -Steps 8
 ```
 
-直接访问 8083 只适用于本地隔离环境；经过 API Gateway 的压测应由受信任的压测机传入 ACCESS_TOKENS。
+送礼前准备充足余额，热门主播场景所有发布者指向同一主播，观察 wallet lock、事务耗时和 MQ 积压。余额不足订单虽然是合法业务终态，也必须单独报告，不能算成有效送礼吞吐。
+
+秒杀每次迭代使用新的参与者 Token，耗尽账号就中止；每个阶段使用新活动。设置 `KIND=seckill`、`SECKILL_ACTIVITY_IDS`（预热、各级、稳态各一个）以及足够多的新账号和库存。若数据不足，应做单次突发一致性测试，不能用少量账号持续幂等重试来测创建订单容量。单次执行兼容入口为 `k6 run load-tests/k6/seckill.js`，参数 RATE、DURATION、ACTIVITY_ID、ACCESS_TOKENS。
+
+默认非预期错误率 <1%、成功 API p95<500ms/p99<1s、成功订单完成 p95<5s、无未完成订单，受理比例 >90%。限流返回不是系统故障，但大量限流会让容量验收失败；MIN_ACCEPTED_RATIO 仅用于独立保护机制测试，不得在正式容量测试中调低。
+
+## 长连接、热门房间与慢客户端
+
+```powershell
+$env:ROOM_ID='1'
+$env:ROOM_IDS='1'
+./load-tests/run-capacity.ps1 -Scenario websocket -Start 100 -Steps 8
+```
+
+先按正常接收端 6/s、发布端 1/s、慢客户端 1/s 渐进建连，避免把握手瞬时限流误当作长连接容量；建连完成后再保持该档完整稳态时长。每档总连接数包含约 80% 正常接收者、10% 发布者、10% 慢客户端；发布端默认每秒一条，增加连接的同时增加消息负载。每个发布者使用独立账号。慢客户端真正暂停 TCP 读取，但仍发送心跳；由服务端背压保护关闭，随后退避重连。此脚本依赖 ws 的底层 socket，升级 ws 后需复核。
+
+长连接默认保持 30 分钟，20 秒心跳，不收到 ACK 就退出的旧脚本已替换。正常接收者用广播发送时间计算延迟；跨机需要 NTP，记录 CLOCK_OFFSET_MS、CLOCK_UNCERTAINTY_MS。若时钟误差接近 300ms 阈值，延迟结果无效；发布接收端时间必须先校准。
+
+自动驱动器每档启动独立 k6 发布/接收进程以及 Node 慢客户端。AUDIT=1 保存原始观测，audit-broadcast.py 将发布者收到的持久化 CHAT_ACK与接收者连接期间收到的 ID 对比，统计含尾部的广播缺失，排除限流导致未受理的序号。attempt_sequence_gaps 只辅助排障，不能直接当作广播丢失率。最后一秒作为排空窗口不参与缺失判定；只有一侧日志、没有持久化确认或缺少关闭标记时审计失败。
+
+多房间将 ROOM_IDS 设置为逗号列表，并核对没有该房间观众的节点没有相应订阅；同样进行 Live 节点重启、Redis 切主测试。故障阶段允许短暂断线，必须另外报告缺失与历史补偿，不与正常稳态 SLO 混算。高负载审计日志会增加压测机 I/O，应单独报告其开销。
+
+## 阶梯、稳态与结论
+
+run-capacity.ps1 执行 5 分钟预热、每级 10 分钟、每级约增加 25%；首次阈值失败停止加压，对上一档再做 30 分钟稳态确认。监控中若出现持续 MQ/Outbox 积压、内存增长或连接池等待，即使 k6 阈值通过也不能批准该档容量。
+
+分别给出 API 请求/受理 QPS、持续连接数、实际广播频率及正常客户端 p95、成功交易完成速率及 p95。记录限流配置和资源瓶颈；单房间消息上限先触发时，结果是保护阈值，不能冒充硬件极限。独立保护压力测试可以降低阈值观察拒绝效果，但不能覆盖正式报告。
+
+结果保存到被忽略的 `load-tests/results`；归档只提交脱敏的报告。历史 20 VU 结果保留在 `docs/performance-baseline.md`，不能替代新脚本的新基线。目前开发环境 Docker 引擎不可用，未执行新的容量或 HA 演练，所有容量数字待实际运行后填写。

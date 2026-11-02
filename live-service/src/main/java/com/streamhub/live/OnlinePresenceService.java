@@ -73,6 +73,14 @@ public class OnlinePresenceService {
         }
     }
 
+    public void leaveLocal(long roomId, String connectionId) {
+        Map<String, Long> connections = localConnectionsByRoom.get(roomId);
+        if (connections != null) {
+            connections.remove(presenceId(connectionId));
+            if (connections.isEmpty()) localConnectionsByRoom.remove(roomId, connections);
+        }
+    }
+
     public void leave(long roomId, long userId, String connectionId) {
         String presenceId = presenceId(connectionId);
         Map<String, Long> connections = localConnectionsByRoom.get(roomId);

@@ -19,7 +19,7 @@ import org.springframework.web.util.UriComponentsBuilder;
 
 @Component
 public class RoomWebSocketHandler extends TextWebSocketHandler {
-    private static final long MESSAGE_INTERVAL_MILLIS = 300;
+
 
     private final ObjectMapper objectMapper;
     private final LiveRoomRepository liveRoomRepository;
@@ -31,7 +31,7 @@ public class RoomWebSocketHandler extends TextWebSocketHandler {
     private final SensitiveWordService sensitiveWordService;
     private final RoomMuteRepository roomMuteRepository;
     private final long sessionTimeoutMillis;
-    private final Map<Long, Long> lastMessageAtByUser = new ConcurrentHashMap<>();
+    private final TrafficGuard trafficGuard;
 
     public RoomWebSocketHandler(
             ObjectMapper objectMapper,
@@ -42,9 +42,10 @@ public class RoomWebSocketHandler extends TextWebSocketHandler {
             RoomBroadcastService roomBroadcastService,
             UserServiceClient userServiceClient,
             SensitiveWordService sensitiveWordService,
-            RoomMuteRepository roomMuteRepository,
+            RoomMuteRepository roomMuteRepository, TrafficGuard trafficGuard,
             @Value("${streamhub.realtime.session-timeout-ms:75000}") long sessionTimeoutMillis) {
         this.objectMapper = objectMapper;
+        this.trafficGuard = trafficGuard;
         this.liveRoomRepository = liveRoomRepository;
         this.chatMessageRepository = chatMessageRepository;
         this.onlinePresenceService = onlinePresenceService;
@@ -62,7 +63,7 @@ public class RoomWebSocketHandler extends TextWebSocketHandler {
         Long roomId = parsePositiveLong(query.get("roomId"));
         Long userId = parsePositiveLong(query.get("userId"));
         UserProfileSnapshot profile = userId == null ? null : activeUserProfile(userId);
-        if (roomId == null || userId == null || liveRoomRepository.findById(roomId).isEmpty() || profile == null) {
+        if (roomId == null || userId == null || liveRoomRepository.findCachedById(roomId).isEmpty() || profile == null) {
             session.close(CloseStatus.POLICY_VIOLATION);
             return;
         }
@@ -101,10 +102,6 @@ public class RoomWebSocketHandler extends TextWebSocketHandler {
             sendError(session, "只支持 CHAT 和 HEARTBEAT 消息");
             return;
         }
-        if (roomMuteRepository.isMuted(roomId, userId, Instant.now())) {
-            send(session, Map.of("type", "ERROR", "code", "ROOM_MUTED", "message", "你已被本房间禁言"));
-            return;
-        }
         if (!StringUtils.hasText(command.clientMessageId()) || command.clientMessageId().length() > 64) {
             sendError(session, "clientMessageId 必填且长度不能超过 64");
             return;
@@ -114,6 +111,19 @@ public class RoomWebSocketHandler extends TextWebSocketHandler {
             return;
         }
 
+        TrafficGuard.Lease lease;
+        try { lease = trafficGuard.enter("chat", roomId, userId); }
+        catch (com.streamhub.common.api.BusinessException ex) {
+            long wait = ex instanceof TrafficGuard.Limited limited ? limited.retryAfterMs : 1000;
+            send(session, Map.of("type", "ERROR", "code", ex.errorCode() == com.streamhub.common.api.ErrorCode.RATE_LIMITED ? "RATE_LIMITED" : "UNAVAILABLE",
+                "message", ex.getMessage(), "retryAfterMs", wait));
+            return;
+        }
+        try (lease) {
+        if (roomMuteRepository.isMuted(roomId, userId, Instant.now())) {
+            send(session, Map.of("type", "ERROR", "code", "ROOM_MUTED", "message", "你已被本房间禁言"));
+            return;
+        }
         var matchedWord = sensitiveWordService.matchedWord(command.content().trim());
         if (matchedWord.isPresent()) {
             sensitiveWordService.logBlocked(roomId, userId, command.content().trim(), matchedWord.get());
@@ -130,20 +140,14 @@ public class RoomWebSocketHandler extends TextWebSocketHandler {
             return;
         }
 
-        long now = System.currentTimeMillis();
-        Long previous = lastMessageAtByUser.putIfAbsent(userId, now);
-        if (previous != null && now - previous < MESSAGE_INTERVAL_MILLIS) {
-            lastMessageAtByUser.put(userId, now);
-            sendError(session, "发送过于频繁");
-            return;
-        }
-        lastMessageAtByUser.put(userId, now);
-
         ChatMessage saved = chatMessageRepository.save(
                 roomId,
                 userId,
                 command.clientMessageId(),
                 command.content().trim());
+        // A persistence acknowledgement is independent of Pub/Sub delivery and enables loss auditing.
+        send(session, Map.of("type", "CHAT_ACK", "id", saved.id(), "roomId", roomId,
+                "clientMessageId", saved.clientMessageId()));
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("type", "CHAT");
         payload.put("id", saved.id());
@@ -155,6 +159,7 @@ public class RoomWebSocketHandler extends TextWebSocketHandler {
         payload.put("content", saved.content());
         payload.put("createdAt", saved.createdAt());
         roomBroadcastService.publish(roomId, payload);
+        }
     }
 
     @Override
@@ -164,22 +169,13 @@ public class RoomWebSocketHandler extends TextWebSocketHandler {
         if (roomId != null) {
             roomSessionRegistry.remove(roomId, session);
         }
-        if (roomId != null && userId != null) {
-            onlinePresenceService.leave(roomId, userId, session.getId());
-        }
+
     }
 
     @Scheduled(fixedDelayString = "${streamhub.realtime.session-scan-interval-ms:15000}")
     public void closeExpiredSessions() {
         long cutoff = System.currentTimeMillis() - sessionTimeoutMillis;
-        roomSessionRegistry.removeExpired(cutoff).forEach(state -> {
-            onlinePresenceService.leave(state.roomId(), state.userId(), state.session().getId());
-            try {
-                state.session().close(new CloseStatus(4000, "heartbeat timeout"));
-            } catch (IOException exception) {
-                // The registry and presence entries are already removed; nothing remains to clean up.
-            }
-        });
+        roomSessionRegistry.removeExpired(cutoff);
     }
 
     public void broadcastEvent(long roomId, Map<String, Object> payload) {
@@ -187,9 +183,7 @@ public class RoomWebSocketHandler extends TextWebSocketHandler {
     }
 
     private void send(WebSocketSession session, Map<String, Object> payload) throws IOException {
-        synchronized (session) {
-            session.sendMessage(new TextMessage(objectMapper.writeValueAsString(payload)));
-        }
+        roomSessionRegistry.send(session, objectMapper.writeValueAsString(payload));
     }
 
     private void sendError(WebSocketSession session, String message) throws IOException {

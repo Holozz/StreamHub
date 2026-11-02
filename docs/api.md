@@ -142,3 +142,11 @@ Redis Lua 脚本同时完成活动状态、库存和一人一单校验；RocketM
 | POST | /api/v1/ops/mq/dead-letters/{id}/ignore | 确认忽略死信 |
 | GET | /api/v1/ops/mq/outbox?status=FAILED&page=1&pageSize=20 | 查询 Outbox |
 | POST | /api/v1/ops/mq/outbox/{id}/retry | 重置失败 Outbox 并重新投递 |
+
+
+## 并发保护协议补充
+
+- 秒杀和送礼超限返回 HTTP 429，ApiResponse.code 为 COMMON-429，并附 Retry-After（秒）。依赖不可用或节点并发饱和返回 503/COMMON-503。
+- 弹幕超限返回 `{ "type":"ERROR", "code":"RATE_LIMITED", "retryAfterMs":1000, "message":"..." }`；依赖不可用使用 UNAVAILABLE。HEARTBEAT 不占弹幕额度。
+- 弹幕持久化成功后，发送端收到 `{ "type":"CHAT_ACK", "id":123, "roomId":1, "clientMessageId":"..." }`。ACK 确认落库，不代表所有观众收到广播；旧客户端可忽略这个附加事件。
+- HTTP 和订单查询路径、幂等请求字段保持不变；WebSocket Ticket 仍为短时一次性凭证。

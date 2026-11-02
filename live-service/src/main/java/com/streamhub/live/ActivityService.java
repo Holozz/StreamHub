@@ -22,21 +22,27 @@ public class ActivityService {
     private static final long STOCK_NOT_ENOUGH = -1L;
     private static final long USER_ALREADY_JOINED = -2L;
     private static final RedisScript<Long> RESERVE_SCRIPT = RedisScript.of(
-            "local joined = redis.call('SISMEMBER', KEYS[2], ARGV[1]) "
+            "if redis.call('EXISTS', KEYS[3]) == 1 then return -3 end "
+                    + "local joined = redis.call('SISMEMBER', KEYS[2], ARGV[1]) "
                     + "if joined == 1 then return -2 end "
                     + "local stock = tonumber(redis.call('GET', KEYS[1]) or '-1') "
                     + "if stock <= 0 then return -1 end "
                     + "redis.call('DECR', KEYS[1]) "
                     + "redis.call('SADD', KEYS[2], ARGV[1]) "
-                    + "return stock - 1",
+                    + "redis.call('HSET', KEYS[5], ARGV[1], ARGV[2]) "
+                    + "return tonumber(redis.call('GET', KEYS[4]) or '0') + 1",
             Long.class);
     private static final RedisScript<Long> ROLLBACK_SCRIPT = RedisScript.of(
-            "local removed = redis.call('SREM', KEYS[2], ARGV[1]) "
+            "if tonumber(redis.call('GET', KEYS[3]) or '0') + 1 ~= tonumber(ARGV[2]) then return 0 end "
+                    + "if ARGV[3] ~= '' and redis.call('HGET', KEYS[4], ARGV[1]) ~= ARGV[3] then return 0 end "
+                    + "redis.call('HDEL', KEYS[4], ARGV[1]) "
+                    + "local removed = redis.call('SREM', KEYS[2], ARGV[1]) "
                     + "if removed == 1 then return redis.call('INCR', KEYS[1]) end "
                     + "return 0",
             Long.class);
 
     private final ActivityRepository activityRepository;
+    private final InventoryRecovery inventoryRecovery;
     private final ActivityOrderRepository activityOrderRepository;
     private final LiveRoomRepository liveRoomRepository;
     private final StringRedisTemplate stringRedisTemplate;
@@ -45,7 +51,7 @@ public class ActivityService {
     private final RoomWebSocketHandler roomWebSocketHandler;
 
     public ActivityService(
-            ActivityRepository activityRepository,
+            ActivityRepository activityRepository, InventoryRecovery inventoryRecovery,
             ActivityOrderRepository activityOrderRepository,
             LiveRoomRepository liveRoomRepository,
             StringRedisTemplate stringRedisTemplate,
@@ -53,6 +59,7 @@ public class ActivityService {
             MqOutboxRepository outboxRepository,
             RoomWebSocketHandler roomWebSocketHandler) {
         this.activityRepository = activityRepository;
+        this.inventoryRecovery = inventoryRecovery;
         this.activityOrderRepository = activityOrderRepository;
         this.liveRoomRepository = liveRoomRepository;
         this.stringRedisTemplate = stringRedisTemplate;
@@ -61,6 +68,7 @@ public class ActivityService {
         this.roomWebSocketHandler = roomWebSocketHandler;
     }
 
+    @Transactional
     public ActivityView create(
             long roomId,
             long userId,
@@ -78,9 +86,11 @@ public class ActivityService {
             throw new BusinessException(ErrorCode.INVALID_ARGUMENT, "活动结束时间必须晚于开始时间");
         }
         long activityId = activityRepository.create(roomId, name.trim(), stock, unitPrice, startsAt, endsAt);
+        activityRepository.invalidate(activityId);
         return view(activityRepository.findById(activityId).orElseThrow());
     }
 
+    @Transactional
     public ActivityView start(long activityId, long userId) {
         Activity activity = findActivity(activityId);
         LiveRoom room = liveRoomRepository.findById(activity.roomId()).orElseThrow(
@@ -88,16 +98,16 @@ public class ActivityService {
         if (room.anchorId() != userId) {
             throw new BusinessException(ErrorCode.FORBIDDEN, "只有主播可以启动本直播间活动");
         }
-        stringRedisTemplate.opsForValue().set(stockKey(activityId), String.valueOf(activity.stock()));
-        stringRedisTemplate.delete(userKey(activityId));
         if (!activityRepository.activate(activityId)) {
             throw new BusinessException(ErrorCode.INVALID_ARGUMENT, "活动当前不能启动");
         }
+        inventoryRecovery.rebuild(activityId);
         return view(findActivity(activityId));
     }
 
     public ActivityView get(long activityId) {
-        return view(findActivity(activityId));
+        return view(activityRepository.findCachedById(activityId).orElseThrow(
+            () -> new BusinessException(ErrorCode.NOT_FOUND, "活动不存在")));
     }
 
     public List<ActivityView> listByRoom(long roomId) {
@@ -111,6 +121,7 @@ public class ActivityService {
         return PageResult.of(items, Math.max(1, page), Math.max(1, Math.min(pageSize, 100)), activityRepository.count(status));
     }
 
+    @Transactional
     public ActivityView stop(long activityId) {
         Activity activity = findActivity(activityId);
         activityRepository.stop(activityId);
@@ -125,7 +136,8 @@ public class ActivityService {
 
     @Transactional
     public ActivityOrderView seckill(long activityId, long userId, String clientOrderNo) {
-        Activity activity = findActivity(activityId);
+        Activity activity = activityRepository.findCachedById(activityId).orElseThrow(
+            () -> new BusinessException(ErrorCode.NOT_FOUND, "活动不存在"));
         if (!"ACTIVE".equals(activity.status())) {
             throw new BusinessException(ErrorCode.INVALID_ARGUMENT, "活动当前未开始");
         }
@@ -144,11 +156,13 @@ public class ActivityService {
             return ActivityOrderView.from(existingOrder.get());
         }
 
+        String reservationToken = java.util.UUID.randomUUID().toString();
         Long remaining = stringRedisTemplate.execute(
                 RESERVE_SCRIPT,
-                List.of(stockKey(activityId), userKey(activityId)),
-                String.valueOf(userId));
-        if (remaining == null || remaining == USER_ALREADY_JOINED) {
+                List.of(stockKey(activityId), userKey(activityId), recoveryKey(activityId), epochKey(activityId), tokenKey(activityId)),
+                String.valueOf(userId), reservationToken);
+        if (remaining == null || remaining == -3L) throw new BusinessException(ErrorCode.UNAVAILABLE, "活动库存恢复中");
+        if (remaining == USER_ALREADY_JOINED) {
             return activityOrderRepository.findByActivityAndUser(activityId, userId)
                     .map(ActivityOrderView::from)
                     .orElseThrow(() -> new BusinessException(ErrorCode.INVALID_ARGUMENT, "用户已经参与过活动"));
@@ -156,14 +170,20 @@ public class ActivityService {
         if (remaining == STOCK_NOT_ENOUGH) {
             throw new BusinessException(ErrorCode.INVALID_ARGUMENT, "活动库存不足");
         }
-        registerReservationRollbackOnTransactionFailure(activityId, userId);
+        registerReservationRollbackOnTransactionFailure(activityId, userId, remaining, reservationToken);
+        if (!activityRepository.reserve(activityId)) throw new BusinessException(ErrorCode.INVALID_ARGUMENT, "活动不可参与或库存不足");
+        String epoch = stringRedisTemplate.opsForValue().get(epochKey(activityId));
+        if ((epoch == null ? 0 : Long.parseLong(epoch)) + 1 != remaining)
+            throw new BusinessException(ErrorCode.UNAVAILABLE, "活动库存已恢复，请重试");
 
         String orderNo = clientOrderNo.trim();
         boolean created = activityOrderRepository.createPending(orderNo, activityId, userId);
         if (!created) {
-            rollbackReservation(activityId, userId);
+            activityRepository.release(activityId);
+            rollbackReservation(activityId, userId, remaining, reservationToken);
             return activityOrderRepository.findByOrderNo(orderNo)
                     .or(() -> activityOrderRepository.findByActivityAndUser(activityId, userId))
+                    .filter(order -> order.activityId() == activityId && order.userId() == userId)
                     .map(ActivityOrderView::from)
                     .orElseThrow(() -> new BusinessException(ErrorCode.INVALID_ARGUMENT, "订单号已被使用"));
         }
@@ -172,7 +192,6 @@ public class ActivityService {
             enqueueMessage("CREATE", orderNo, 0);
             enqueueMessage("CLOSE", orderNo, rocketMqProperties.getTimeoutDelayLevel());
         } catch (RuntimeException exception) {
-            rollbackReservation(activityId, userId);
             throw exception;
         }
         return activityOrderRepository.findByOrderNo(orderNo)
@@ -212,24 +231,7 @@ public class ActivityService {
     public int reconcileActiveInventory() {
         int repaired = 0;
         for (Activity activity : activityRepository.findActive()) {
-            List<Long> reservedUserIds = activityOrderRepository.findReservedUserIds(activity.id());
-            int remainingStock = Math.max(0, activity.stock() - reservedUserIds.size());
-            if (reservedUserIds.size() > activity.stock()) {
-                log.warn("活动库存对账发现预占数量超过初始库存 activityId={} stock={} reserved={}",
-                        activity.id(), activity.stock(), reservedUserIds.size());
-            }
-
-            String stockKey = stockKey(activity.id());
-            String userKey = userKey(activity.id());
-            stringRedisTemplate.opsForValue().set(stockKey, String.valueOf(remainingStock));
-            stringRedisTemplate.delete(userKey);
-            if (!reservedUserIds.isEmpty()) {
-                String[] members = reservedUserIds.stream()
-                        .map(String::valueOf)
-                        .toArray(String[]::new);
-                stringRedisTemplate.opsForSet().add(userKey, members);
-            }
-            repaired++;
+            inventoryRecovery.rebuild(activity.id()); repaired++;
         }
         return repaired;
     }
@@ -243,14 +245,31 @@ public class ActivityService {
         return changed;
     }
 
+    @Transactional
     public boolean processClose(String orderNo) {
         var order = activityOrderRepository.findByOrderNo(orderNo);
         if (order.isEmpty() || !activityOrderRepository.closeIfPending(orderNo)) {
             return false;
         }
-        rollbackReservation(order.get().activityId(), order.get().userId());
-        activityOrderRepository.findByOrderNo(orderNo).ifPresent(closed ->
-                broadcastOrder(closed, "CLOSED"));
+        activityRepository.release(order.get().activityId());
+        long observedEpoch;
+        try {
+            String epoch = stringRedisTemplate.opsForValue().get(epochKey(order.get().activityId()));
+            observedEpoch = (epoch == null ? 0 : Long.parseLong(epoch)) + 1;
+        } catch (RuntimeException ex) {
+            observedEpoch = -1;
+            log.warn("Redis unavailable; closed inventory will be reconciled orderNo={}", orderNo);
+        }
+        final long reservationEpoch = observedEpoch;
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override public void afterCommit() {
+                if (reservationEpoch > 0) {
+                    try { rollbackReservation(order.get().activityId(), order.get().userId(), reservationEpoch, ""); }
+                    catch (RuntimeException ex) { log.warn("Closed reservation will be reconciled orderNo={}", orderNo, ex); }
+                }
+                activityOrderRepository.findByOrderNo(orderNo).ifPresent(closed -> broadcastOrder(closed, "CLOSED"));
+            }
+        });
         return true;
     }
 
@@ -268,14 +287,16 @@ public class ActivityService {
         return "activity:" + type.toLowerCase() + ":" + orderNo;
     }
 
-    private void rollbackReservation(long activityId, long userId) {
-        stringRedisTemplate.execute(
-                ROLLBACK_SCRIPT,
-                List.of(stockKey(activityId), userKey(activityId)),
-                String.valueOf(userId));
+    private void rollbackReservation(long activityId, long userId, long epoch, String token) {
+        stringRedisTemplate.execute(ROLLBACK_SCRIPT,
+                List.of(stockKey(activityId), userKey(activityId), epochKey(activityId), tokenKey(activityId)),
+                String.valueOf(userId), String.valueOf(epoch), token);
     }
+    private String tokenKey(long id) { return "activity:{" + id + "}:reservations"; }
+    private String epochKey(long id) { return "activity:{" + id + "}:epoch"; }
+    private String recoveryKey(long id) { return "activity:{" + id + "}:recovering"; }
 
-    private void registerReservationRollbackOnTransactionFailure(long activityId, long userId) {
+    private void registerReservationRollbackOnTransactionFailure(long activityId, long userId, long epoch, String token) {
         if (!TransactionSynchronizationManager.isSynchronizationActive()) {
             return;
         }
@@ -286,7 +307,7 @@ public class ActivityService {
                     return;
                 }
                 try {
-                    rollbackReservation(activityId, userId);
+                    rollbackReservation(activityId, userId, epoch, token);
                 } catch (RuntimeException exception) {
                     log.error("数据库事务回滚后恢复 Redis 活动预占失败 activityId={} userId={}",
                             activityId, userId, exception);

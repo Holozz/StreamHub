@@ -6,6 +6,11 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import org.springframework.beans.factory.annotation.Autowired;
+import jakarta.annotation.PreDestroy;
+import java.util.concurrent.*;
+import org.springframework.core.env.Environment;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -22,22 +27,62 @@ public class RoomSessionRegistry {
     private final Map<Long, Map<String, SessionState>> sessionsByRoom = new ConcurrentHashMap<>();
     private final int maxSessionsPerRoom;
 
-    public RoomSessionRegistry(
-            @Value("${streamhub.realtime.max-sessions-per-room:10000}") int maxSessionsPerRoom) {
-        this.maxSessionsPerRoom = Math.max(1, maxSessionsPerRoom);
+    private final SessionSender sender;
+    private final RoomSubscriptions subscriptions;
+    private final OnlinePresenceService presence;
+    private final int maxTotal;
+    private final AtomicInteger total = new AtomicInteger();
+    private final ThreadPoolExecutor cleanup = new ThreadPoolExecutor(2, 2, 0, TimeUnit.MILLISECONDS,
+            new ArrayBlockingQueue<>(20000), r -> { Thread t = new Thread(r, "ws-presence-cleanup"); t.setDaemon(true); return t; },
+            new ThreadPoolExecutor.AbortPolicy());
+
+    public RoomSessionRegistry(int limit) { this(limit, 20000, null, null, null); }
+    @Autowired
+    public RoomSessionRegistry(Environment env, SessionSender sender, RoomSubscriptions subscriptions, OnlinePresenceService presence) {
+        this(env.getProperty("streamhub.realtime.max-sessions-per-room", Integer.class, 10000),
+             env.getProperty("streamhub.realtime.max-sessions", Integer.class, 20000), sender, subscriptions, presence);
+    }
+    RoomSessionRegistry(int limit, int total, SessionSender sender, RoomSubscriptions subscriptions, OnlinePresenceService presence) {
+        this.maxSessionsPerRoom = Math.max(1, limit); this.maxTotal = total;
+        this.sender = sender; this.subscriptions = subscriptions; this.presence = presence;
+    }
+    @PreDestroy public void shutdown() { cleanup.shutdownNow(); }
+    public void send(WebSocketSession session, String body) {
+        if (sender != null) sender.send(session, body);
+    }
+    private void removed(long room, SessionState state) {
+        total.decrementAndGet();
+        if (subscriptions != null) subscriptions.release(room);
+        if (presence != null) presence.leaveLocal(room, state.session().getId());
+        if (presence == null) return;
+        try { cleanup.execute(() -> {
+            if (presence != null) presence.leave(room, state.userId(), state.session().getId());
+        }); }
+        catch (RejectedExecutionException ex) { log.warn("Connection cleanup queue full; dependency recovery/TTL required"); }
     }
 
     public boolean add(long roomId, long userId, WebSocketSession session) {
+        if (total.incrementAndGet() > maxTotal) {
+            total.decrementAndGet(); closeQuietly(roomId, session, CloseStatus.SERVICE_OVERLOAD, "node capacity"); return false;
+        }
+        try { if (subscriptions != null) subscriptions.retain(roomId); }
+        catch (RuntimeException ex) {
+            total.decrementAndGet(); closeQuietly(roomId, session, CloseStatus.SERVICE_OVERLOAD, "subscription unavailable"); return false;
+        }
         AtomicBoolean added = new AtomicBoolean();
         sessionsByRoom.compute(roomId, (ignored, current) -> {
             Map<String, SessionState> sessions = current == null ? new ConcurrentHashMap<>() : current;
             if (sessions.size() < maxSessionsPerRoom) {
-                sessions.put(session.getId(), new SessionState(roomId, userId, session));
+                SessionState state = new SessionState(roomId, userId, session);
+                sessions.put(session.getId(), state);
+                if (sender != null) sender.register(session, () -> remove(roomId, session));
                 added.set(true);
             }
             return sessions;
         });
         if (!added.get()) {
+            total.decrementAndGet();
+            if (subscriptions != null) subscriptions.release(roomId);
             closeQuietly(roomId, session, CloseStatus.SERVICE_OVERLOAD, "关闭超限 WebSocket 连接失败");
         }
         return added.get();
@@ -55,10 +100,15 @@ public class RoomSessionRegistry {
     }
 
     public void remove(long roomId, WebSocketSession session) {
+        final SessionState[] removed = {null};
         sessionsByRoom.computeIfPresent(roomId, (ignored, sessions) -> {
-            sessions.remove(session.getId());
+            removed[0] = sessions.remove(session.getId());
             return sessions.isEmpty() ? null : sessions;
         });
+        if (removed[0] != null) {
+            removed(roomId, removed[0]);
+            if (sender != null) sender.remove(session);
+        }
     }
 
     public List<SessionState> removeExpired(long cutoffMillis) {
@@ -67,6 +117,8 @@ public class RoomSessionRegistry {
             sessions.forEach((sessionId, state) -> {
                 if (state.removeIfExpired(sessions, sessionId, cutoffMillis)) {
                     expired.add(state);
+                    removed(roomId, state);
+                    if (sender != null) sender.close(state.session());
                 }
             });
             sessionsByRoom.computeIfPresent(
@@ -84,19 +136,12 @@ public class RoomSessionRegistry {
                 remove(roomId, session);
                 continue;
             }
-            try {
-                synchronized (session) {
-                    session.sendMessage(new TextMessage(body));
-                }
-            } catch (IOException exception) {
-                log.debug("房间广播发送失败，移除断开的连接 roomId={} sessionId={}", roomId, session.getId());
-                remove(roomId, session);
-                closeQuietly(roomId, session, CloseStatus.SERVER_ERROR, "关闭发送失败的 WebSocket 连接失败");
-            }
+            send(session, body);
         }
     }
 
     private void closeQuietly(long roomId, WebSocketSession session, CloseStatus status, String message) {
+        if (sender != null) { sender.close(session); return; }
         try {
             session.close(status);
         } catch (IOException exception) {

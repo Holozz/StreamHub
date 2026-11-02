@@ -28,6 +28,7 @@ public class RoomBroadcastService {
     private final Counter droppedChatEvents;
     private final Counter publishedEvents;
     private final Counter localFallbackEvents;
+    private final String channelMode;
 
     public RoomBroadcastService(
             ObjectMapper objectMapper,
@@ -36,7 +37,9 @@ public class RoomBroadcastService {
             @Value("${streamhub.realtime.channel:live:room:events}") String channel,
             NodeIdentity nodeIdentity,
             @Value("${streamhub.realtime.max-chat-events-per-second:1000}") int maxChatEventsPerSecond,
-            MeterRegistry meterRegistry) {
+            MeterRegistry meterRegistry,
+            @Value("${streamhub.realtime.channel-mode:room}") String channelMode) {
+        this.channelMode = channelMode;
         this.objectMapper = objectMapper;
         this.stringRedisTemplate = stringRedisTemplate;
         this.roomSessionRegistry = roomSessionRegistry;
@@ -67,7 +70,9 @@ public class RoomBroadcastService {
                 payload,
                 Instant.now()));
         try {
-            Long subscriberCount = stringRedisTemplate.convertAndSend(channel, body);
+            String target = "legacy".equals(channelMode) || "dual-legacy".equals(channelMode)
+                ? channel : channel + ":{" + roomId + "}";
+            Long subscriberCount = stringRedisTemplate.convertAndSend(target, body);
             publishedEvents.increment();
             if (subscriberCount == null || subscriberCount == 0) {
                 localFallbackEvents.increment();
@@ -95,10 +100,9 @@ public class RoomBroadcastService {
     private boolean allowChatEvent(long roomId) {
         try {
             String key = "live:room:" + roomId + ":broadcast:rate";
-            Long count = stringRedisTemplate.opsForValue().increment(key);
-            if (count != null && count == 1) {
-                stringRedisTemplate.expire(key, Duration.ofSeconds(1));
-            }
+            Long count = stringRedisTemplate.execute(org.springframework.data.redis.core.script.RedisScript.of(
+                "local n = redis.call('INCR',KEYS[1]); if n == 1 then redis.call('PEXPIRE',KEYS[1],1000) end; return n", Long.class),
+                java.util.List.of(key));
             return count == null || count <= maxChatEventsPerSecond;
         } catch (RuntimeException exception) {
             return true;

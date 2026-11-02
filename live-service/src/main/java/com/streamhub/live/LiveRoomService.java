@@ -36,9 +36,11 @@ public class LiveRoomService {
         this.roomFavoriteRepository = roomFavoriteRepository;
     }
 
+    @Transactional
     public LiveRoomView create(long anchorId, CreateRoomRequest request) {
         ensureUserExists(anchorId);
         long roomId = liveRoomRepository.create(anchorId, request);
+        liveRoomRepository.invalidate(roomId);
         return toView(findRoom(roomId), null);
     }
 
@@ -67,11 +69,13 @@ public class LiveRoomService {
             throw new BusinessException(ErrorCode.INVALID_ARGUMENT, "直播间当前不是直播中状态");
         }
         liveRoomRepository.endCurrentSession(roomId);
+        liveRoomRepository.invalidate(roomId);
         return toView(findRoom(roomId), null);
     }
 
     public LiveRoomView get(long roomId) {
-        return toView(findRoom(roomId), null);
+        return toView(liveRoomRepository.findCachedById(roomId).orElseThrow(
+            () -> new BusinessException(ErrorCode.NOT_FOUND, "直播间不存在")), null);
     }
 
     public long onlineCount(long roomId) {
@@ -105,19 +109,23 @@ public class LiveRoomService {
         return Map.of("favorite", value);
     }
 
+    @Transactional
     public LiveRoomView update(long roomId, long anchorId, CreateRoomRequest request) {
         LiveRoom room = findRoom(roomId);
         checkAnchor(room, anchorId);
         if (!liveRoomRepository.update(roomId, anchorId, request)) {
             throw new BusinessException(ErrorCode.INVALID_ARGUMENT, "直播间资料更新失败");
         }
+        liveRoomRepository.invalidate(roomId);
         return toView(findRoom(roomId), null);
     }
 
+    @Transactional
     public LiveRoomView adminStop(long roomId) {
         findRoom(roomId);
         liveRoomRepository.adminStop(roomId);
         liveRoomRepository.endCurrentSession(roomId);
+        liveRoomRepository.invalidate(roomId);
         return toView(findRoom(roomId), null);
     }
 

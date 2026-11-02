@@ -21,6 +21,7 @@ public class GiftService {
     private static final Logger log = LoggerFactory.getLogger(GiftService.class);
 
     private final GiftCatalogRepository giftCatalogRepository;
+    private final io.micrometer.core.instrument.MeterRegistry metrics;
     private final GiftOrderRepository giftOrderRepository;
     private final WalletRepository walletRepository;
     private final LiveRoomRepository liveRoomRepository;
@@ -30,7 +31,7 @@ public class GiftService {
     private final RoomWebSocketHandler roomWebSocketHandler;
 
     public GiftService(
-            GiftCatalogRepository giftCatalogRepository,
+            GiftCatalogRepository giftCatalogRepository, io.micrometer.core.instrument.MeterRegistry metrics,
             GiftOrderRepository giftOrderRepository,
             WalletRepository walletRepository,
             LiveRoomRepository liveRoomRepository,
@@ -38,7 +39,7 @@ public class GiftService {
             MqOutboxRepository outboxRepository,
             StringRedisTemplate stringRedisTemplate,
             RoomWebSocketHandler roomWebSocketHandler) {
-        this.giftCatalogRepository = giftCatalogRepository;
+        this.giftCatalogRepository = giftCatalogRepository; this.metrics = metrics;
         this.giftOrderRepository = giftOrderRepository;
         this.walletRepository = walletRepository;
         this.liveRoomRepository = liveRoomRepository;
@@ -193,6 +194,15 @@ public class GiftService {
 
     @Transactional
     public GiftOrderProcessingResult processOrder(String orderNo) {
+        long started = System.nanoTime();
+        if (org.springframework.transaction.support.TransactionSynchronizationManager.isSynchronizationActive())
+            org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
+                new org.springframework.transaction.support.TransactionSynchronization() {
+                    @Override public void afterCompletion(int status) {
+                        metrics.timer("streamhub.gift.transaction.duration", "result", status == STATUS_COMMITTED ? "committed" : "rolledback")
+                            .record(System.nanoTime()-started, java.util.concurrent.TimeUnit.NANOSECONDS);
+                    }
+                });
         GiftOrder order = giftOrderRepository.findByOrderNoForUpdate(orderNo).orElseThrow(
                 () -> new IllegalStateException("找不到待处理的礼物订单: " + orderNo));
         if (!"PENDING".equals(order.status())) {

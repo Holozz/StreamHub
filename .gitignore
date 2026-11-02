@@ -47,6 +47,8 @@ target/
 
 # Frontend dependencies and build output
 frontend/node_modules/
+load-tests/node_modules/
+load-tests/results/
 frontend/dist/
 frontend/.npm-cache/
 frontend/test-results/
@@ -75,3 +77,6 @@ Thumbs.db
 .flattened-pom.xml
 dependency-reduced-pom.xml
 release.properties
+
+# Python validation caches
+__pycache__/

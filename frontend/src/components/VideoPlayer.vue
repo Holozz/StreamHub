@@ -14,6 +14,15 @@ let peer: RTCPeerConnection | null = null
 let flvPlayer: ReturnType<typeof mpegts.createPlayer> | null = null
 let controller: InstanceType<typeof globalThis.AbortController> | null = null
 let runId = 0
+let retryTimer: number | undefined
+let retries = 0
+let disposed = false
+function scheduleRetry(currentRun: number) {
+  if (disposed || currentRun !== runId || !hasVideo.value) return
+  window.clearTimeout(retryTimer)
+  const wait = Math.min(30_000, 1000 * 2 ** Math.min(retries++, 5)) * (0.8 + Math.random() * 0.4)
+  retryTimer = window.setTimeout(() => { if (!disposed && currentRun === runId) void start() }, wait)
+}
 let cancelMediaWait: (() => void) | null = null
 
 const MEDIA_READY_TIMEOUT_MS = 6000
@@ -23,7 +32,7 @@ class MediaUnavailableError extends Error {}
 
 const hasVideo = computed(() => Boolean(props.webrtcUrl || props.flvUrl))
 
-watch(() => [props.webrtcUrl, props.flvUrl], () => void start(), { immediate: true })
+watch(() => [props.webrtcUrl, props.flvUrl], () => { retries = 0; void start() }, { immediate: true })
 
 async function start() {
   const currentRun = ++runId
@@ -47,6 +56,7 @@ async function start() {
     try {
       mode.value = 'flv'
       flvPlayer = mpegts.createPlayer({ type: 'flv', url: props.flvUrl, isLive: true }, { enableStashBuffer: false, stashInitialSize: 128 })
+      flvPlayer.on(mpegts.Events.ERROR, () => scheduleRetry(currentRun))
       flvPlayer.attachMediaElement(video.value)
       flvPlayer.load()
       const playAttempt = flvPlayer.play()
@@ -62,12 +72,15 @@ async function start() {
       errorMessage.value = err instanceof Error ? err.message : 'HTTP-FLV 播放失败'
     }
   }
-  if (currentRun === runId) mode.value = 'error'
+  if (currentRun === runId) { mode.value = 'error'; scheduleRetry(currentRun) }
 }
 
 async function startWebRtc(url: string, currentRun: number) {
   mode.value = 'webrtc'
   peer = new RTCPeerConnection()
+  peer.onconnectionstatechange = () => {
+    if (peer?.connectionState === 'failed' || peer?.connectionState === 'disconnected') scheduleRetry(currentRun)
+  }
   peer.addTransceiver('video', { direction: 'recvonly' })
   peer.ontrack = (event) => {
     if (video.value && event.streams[0] && currentRun === runId) {
@@ -146,6 +159,7 @@ async function playVideo() {
 }
 
 function cleanup() {
+  window.clearTimeout(retryTimer)
   cancelMediaWait?.()
   cancelMediaWait = null
   mediaReady.value = false
@@ -163,7 +177,7 @@ function cleanup() {
   if (video.value) { video.value.pause(); video.value.srcObject = null; video.value.removeAttribute('src') }
 }
 
-onBeforeUnmount(() => { runId += 1; cleanup() })
+onBeforeUnmount(() => { disposed = true; runId += 1; cleanup() })
 </script>
 
 <template>

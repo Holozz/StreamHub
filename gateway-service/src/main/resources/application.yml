@@ -67,6 +67,10 @@ streamhub:
   cors:
     allowed-origins: ${STREAMHUB_ALLOWED_ORIGINS:http://localhost:5173,http://localhost:8089}
   gateway:
+    traffic-mode: ${GATEWAY_TRAFFIC_MODE:enforce}
+    trusted-proxies: ${GATEWAY_TRUSTED_PROXIES:}
+    ip-rate: ${GATEWAY_IP_RATE:100}
+    ip-burst: ${GATEWAY_IP_BURST:200}
     http:
       connect-timeout-ms: ${AUTH_INTROSPECT_CONNECT_TIMEOUT_MS:500}
       response-timeout-ms: ${AUTH_INTROSPECT_RESPONSE_TIMEOUT_MS:1500}
@@ -79,6 +83,13 @@ server:
   port: ${SERVER_PORT:8088}
 
 management:
+  metrics:
+    distribution:
+      percentiles-histogram:
+        http.server.requests: true
+        streamhub.realtime.send.duration: true
+        streamhub.wallet.lock.duration: true
+        streamhub.gift.transaction.duration: true
   endpoints:
     web:
       exposure:
@@ -114,3 +125,14 @@ resilience4j:
         failure-rate-threshold: ${LIVE_CIRCUIT_FAILURE_RATE:50}
         wait-duration-in-open-state: ${LIVE_CIRCUIT_OPEN_WAIT:10s}
         permitted-number-of-calls-in-half-open-state: ${LIVE_CIRCUIT_HALF_OPEN_CALLS:3}
+
+---
+spring:
+  config:
+    activate:
+      on-profile: redis-sentinel
+  data:
+    redis:
+      sentinel:
+        master: ${REDIS_SENTINEL_MASTER:streamhub}
+        nodes: ${REDIS_SENTINEL_NODES:sentinel-1:26379,sentinel-2:26379,sentinel-3:26379}

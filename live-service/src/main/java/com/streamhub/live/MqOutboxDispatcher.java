@@ -85,7 +85,11 @@ public class MqOutboxDispatcher {
         if (outbox.delayLevel() > 0) {
             message.setDelayTimeLevel(outbox.delayLevel());
         }
-        producerFor(outbox.topic()).send(message);
+        var result = producerFor(outbox.topic()).send(message);
+        if (result == null || result.getSendStatus() != org.apache.rocketmq.client.producer.SendStatus.SEND_OK) {
+            throw new IllegalStateException("Broker did not safely acknowledge Outbox event: "
+                    + (result == null ? "null" : result.getSendStatus()));
+        }
     }
 
     private DefaultMQProducer producerFor(String topic) {

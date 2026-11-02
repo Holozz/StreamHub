@@ -15,10 +15,15 @@ import org.springframework.stereotype.Repository;
 @Repository
 public class LiveRoomRepository {
     private final JdbcTemplate jdbcTemplate;
+    private final MetadataCache cache;
 
-    public LiveRoomRepository(JdbcTemplate jdbcTemplate) {
-        this.jdbcTemplate = jdbcTemplate;
+    public LiveRoomRepository(JdbcTemplate jdbcTemplate) { this.jdbcTemplate = jdbcTemplate; this.cache = null; }
+    @org.springframework.beans.factory.annotation.Autowired
+    public LiveRoomRepository(JdbcTemplate jdbcTemplate, MetadataCache cache) { this.jdbcTemplate = jdbcTemplate; this.cache = cache; }
+    public Optional<LiveRoom> findCachedById(long roomId) {
+        return cache == null ? findById(roomId) : cache.get("metadata:room:" + roomId, LiveRoom.class, () -> findById(roomId));
     }
+    public void invalidate(long roomId) { if (cache != null) cache.invalidate("metadata:room:" + roomId); }
 
     public long create(long anchorId, CreateRoomRequest request) {
         KeyHolder keyHolder = new GeneratedKeyHolder();
@@ -57,6 +62,7 @@ public class LiveRoomRepository {
     }
 
     public boolean start(long roomId, long anchorId, String streamKeyHash) {
+        invalidate(roomId);
         return jdbcTemplate.update(
                 "UPDATE live_room SET status = 'LIVE', stream_key_hash = ?, updated_at = CURRENT_TIMESTAMP(3) "
                         + "WHERE id = ? AND anchor_id = ? AND status = 'OFFLINE'",
@@ -74,6 +80,7 @@ public class LiveRoomRepository {
     }
 
     public boolean end(long roomId, long anchorId) {
+        invalidate(roomId);
         return jdbcTemplate.update(
                 "UPDATE live_room SET status = 'OFFLINE', updated_at = CURRENT_TIMESTAMP(3) "
                         + "WHERE id = ? AND anchor_id = ? AND status = 'LIVE'",
@@ -89,6 +96,7 @@ public class LiveRoomRepository {
     }
 
     public boolean update(long roomId, long anchorId, CreateRoomRequest request) {
+        invalidate(roomId);
         return jdbcTemplate.update(
                 "UPDATE live_room SET title = ?, cover_url = ?, category = ?, updated_at = CURRENT_TIMESTAMP(3) "
                         + "WHERE id = ? AND anchor_id = ?",
@@ -182,6 +190,7 @@ public class LiveRoomRepository {
     }
 
     public boolean adminStop(long roomId) {
+        invalidate(roomId);
         return jdbcTemplate.update(
                 "UPDATE live_room SET status = 'OFFLINE', updated_at = CURRENT_TIMESTAMP(3) "
                         + "WHERE id = ? AND status = 'LIVE'",

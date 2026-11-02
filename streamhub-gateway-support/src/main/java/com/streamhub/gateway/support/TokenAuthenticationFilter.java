@@ -53,13 +53,13 @@ public class TokenAuthenticationFilter implements GlobalFilter, Ordered {
                     .bodyValue(Map.of("ticket", ticket))
                     .retrieve()
                     .bodyToMono(SESSION_TYPE)
+                    .onErrorResume(exception -> authenticationFailure(exchange, exception).then(Mono.empty()))
                     .flatMap(response -> {
                         if (response == null || !response.success() || response.data() == null) {
                             return unauthorized(exchange);
                         }
                         return chain.filter(withUserId(exchange, response.data().userId(), response.data().role(), path));
-                    })
-                    .onErrorResume(ignored -> unauthorized(exchange));
+                    });
         }
         if (!isBearerToken(authorization)) {
             return unauthorized(exchange);
@@ -72,13 +72,13 @@ public class TokenAuthenticationFilter implements GlobalFilter, Ordered {
                 .header("X-Trace-Id", traceId(exchange))
                 .retrieve()
                 .bodyToMono(SESSION_TYPE)
+                .onErrorResume(exception -> authenticationFailure(exchange, exception).then(Mono.empty()))
                 .flatMap(response -> {
                     if (response == null || !response.success() || response.data() == null) {
                         return unauthorized(exchange);
                     }
                     return chain.filter(withUserId(exchange, response.data().userId(), response.data().role(), path));
-                })
-                .onErrorResume(ignored -> unauthorized(exchange));
+                });
     }
 
     @Override
@@ -150,6 +150,16 @@ public class TokenAuthenticationFilter implements GlobalFilter, Ordered {
                 .replaceQueryParam("ticket")
                 .build(true)
                 .toUri();
+    }
+
+    private Mono<Void> authenticationFailure(ServerWebExchange exchange, Throwable failure) {
+        if (failure instanceof org.springframework.web.reactive.function.client.WebClientResponseException response
+                && (response.getStatusCode().value() == 401 || response.getStatusCode().value() == 403))
+            return unauthorized(exchange);
+        exchange.getResponse().setStatusCode(HttpStatus.SERVICE_UNAVAILABLE);
+        exchange.getResponse().getHeaders().setContentType(MediaType.APPLICATION_JSON);
+        byte[] body = "{\"success\":false,\"data\":null,\"code\":\"COMMON-503\",\"message\":\"Authentication service unavailable\"}".getBytes(StandardCharsets.UTF_8);
+        return exchange.getResponse().writeWith(Mono.just(exchange.getResponse().bufferFactory().wrap(body)));
     }
 
     private Mono<Void> unauthorized(ServerWebExchange exchange) {

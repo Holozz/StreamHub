@@ -8,9 +8,12 @@ import org.springframework.stereotype.Repository;
 @Repository
 public class WalletRepository {
     private final JdbcTemplate jdbcTemplate;
+    private final io.micrometer.core.instrument.MeterRegistry metrics;
 
-    public WalletRepository(JdbcTemplate jdbcTemplate) {
-        this.jdbcTemplate = jdbcTemplate;
+    public WalletRepository(JdbcTemplate jdbcTemplate) { this(jdbcTemplate, new io.micrometer.core.instrument.simple.SimpleMeterRegistry()); }
+    @org.springframework.beans.factory.annotation.Autowired
+    public WalletRepository(JdbcTemplate jdbcTemplate, io.micrometer.core.instrument.MeterRegistry metrics) {
+        this.jdbcTemplate = jdbcTemplate; this.metrics = metrics;
     }
 
     public void ensureAccount(long userId) {
@@ -29,12 +32,16 @@ public class WalletRepository {
     }
 
     public long balanceForUpdate(long userId) {
-        ensureAccount(userId);
-        Long balance = jdbcTemplate.queryForObject(
-                "SELECT balance FROM wallet_account WHERE user_id = ? FOR UPDATE",
-                Long.class,
-                userId);
-        return balance == null ? 0 : balance;
+        long started = System.nanoTime();
+        try {
+            ensureAccount(userId);
+            Long balance = jdbcTemplate.queryForObject("SELECT balance FROM wallet_account WHERE user_id = ? FOR UPDATE", Long.class, userId);
+            return balance == null ? 0 : balance;
+        } catch (org.springframework.dao.PessimisticLockingFailureException ex) {
+            metrics.counter("streamhub.wallet.lock.failures").increment(); throw ex;
+        } finally {
+            metrics.timer("streamhub.wallet.lock.duration").record(System.nanoTime()-started, java.util.concurrent.TimeUnit.NANOSECONDS);
+        }
     }
 
     public void updateBalance(long userId, long balance) {

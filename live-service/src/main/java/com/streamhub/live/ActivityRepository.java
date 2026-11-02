@@ -15,10 +15,15 @@ import org.springframework.stereotype.Repository;
 @Repository
 public class ActivityRepository {
     private final JdbcTemplate jdbcTemplate;
+    private final MetadataCache cache;
 
-    public ActivityRepository(JdbcTemplate jdbcTemplate) {
-        this.jdbcTemplate = jdbcTemplate;
+    public ActivityRepository(JdbcTemplate jdbcTemplate) { this.jdbcTemplate = jdbcTemplate; this.cache = null; }
+    @org.springframework.beans.factory.annotation.Autowired
+    public ActivityRepository(JdbcTemplate jdbcTemplate, MetadataCache cache) { this.jdbcTemplate = jdbcTemplate; this.cache = cache; }
+    public Optional<Activity> findCachedById(long activityId) {
+        return cache == null ? findById(activityId) : cache.get("metadata:activity:" + activityId, Activity.class, () -> findById(activityId));
     }
+    public void invalidate(long activityId) { if (cache != null) cache.invalidate("metadata:activity:" + activityId); }
 
     public long create(
             long roomId,
@@ -84,7 +89,19 @@ public class ActivityRepository {
         return count == null ? 0 : count;
     }
 
+    public boolean reserve(long id) {
+        return jdbcTemplate.update("UPDATE activity SET reserved_count = reserved_count + 1 WHERE id = ? "
+            + "AND status = 'ACTIVE' AND starts_at <= CURRENT_TIMESTAMP(3) AND ends_at > CURRENT_TIMESTAMP(3) "
+            + "AND reserved_count < stock", id) == 1;
+    }
+    public void release(long id) {
+        if (jdbcTemplate.update("UPDATE activity SET reserved_count = reserved_count - 1 WHERE id = ? AND reserved_count > 0", id) != 1)
+            throw new IllegalStateException("activity reservation counter inconsistent: " + id);
+    }
+    public void lock(long id) { jdbcTemplate.queryForObject("SELECT id FROM activity WHERE id = ? FOR UPDATE", Long.class, id); }
+
     public boolean activate(long activityId) {
+        invalidate(activityId);
         return jdbcTemplate.update(
                 "UPDATE activity SET status = 'ACTIVE', updated_at = CURRENT_TIMESTAMP(3) "
                         + "WHERE id = ? AND status = 'DRAFT'",
@@ -92,6 +109,7 @@ public class ActivityRepository {
     }
 
     public boolean stop(long activityId) {
+        invalidate(activityId);
         return jdbcTemplate.update(
                 "UPDATE activity SET status = 'STOPPED', updated_at = CURRENT_TIMESTAMP(3) "
                         + "WHERE id = ? AND status IN ('DRAFT', 'ACTIVE')",
