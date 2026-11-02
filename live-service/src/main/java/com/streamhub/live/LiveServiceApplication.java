@@ -14,6 +14,12 @@ import org.springframework.scheduling.annotation.EnableScheduling;
 @EnableConfigurationProperties(MediaProperties.class)
 public class LiveServiceApplication {
     public static void main(String[] args) {
-        SpringApplication.run(LiveServiceApplication.class, args);
+        try {
+            SpringApplication.run(LiveServiceApplication.class, args);
+        } catch (RuntimeException | Error startupFailure) {
+            // Failed MQ/Nacos initialization can leave non-daemon client threads alive.
+            // Spring has logged the failure; exit so the supervisor can restart us.
+            System.exit(1);
+        }
     }
 }
