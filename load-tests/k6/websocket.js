@@ -9,6 +9,7 @@ const received = new Counter('broadcast_received');
 const chatAcceptance = new Rate('chat_acceptance');
 const chatRejected = new Counter('chat_rejected');
 const handshakes = new Rate('handshake_success');
+const connectionFailures = new Counter('connection_failures');
 const tokens = (__ENV.ACCESS_TOKENS || '').split(',').filter(Boolean);
 if (!tokens.length) throw new Error('ACCESS_TOKENS is required for real ticket authentication');
 const hold=Number(__ENV.HOLD_SECONDS || 1800);
@@ -28,7 +29,11 @@ export default function () {
   const root=__ENV.BASE_URL || 'http://localhost:8089';
   const token=tokens[(__VU-1)%tokens.length];
   const ticket=http.post(root+'/api/v1/auth/ws-ticket','{}',{headers:{Authorization:`Bearer ${token}`,'Content-Type':'application/json'},timeout:'5s'});
-  if (ticket.status!==200) { handshakes.add(false); return; }
+  if (ticket.status!==200) {
+    connectionFailures.add(1,{phase:'ticket',status:String(ticket.status)});
+    console.warn(`ticket rejected status=${ticket.status}`);
+    handshakes.add(false); return;
+  }
   const room=rooms[(__VU-1)%rooms.length];
   const base=__ENV.WS_URL || root.replace(/^http/,'ws');
   const role=__ENV.ROLE || 'receiver';
@@ -72,6 +77,10 @@ export default function () {
     if (sequence===0) chatAcceptance.add(false);
   }
   handshakes.add(!!res && res.status===101 && connected);
+  if (!res || res.status!==101 || !connected) {
+    connectionFailures.add(1,{phase:res?.status===101?'protocol':'upgrade',status:String(res?.status || 0)});
+    console.warn(`websocket rejected status=${res?.status || 0} connected=${connected}`);
+  }
   check(heartbeat,{'heartbeat received':n=>n>0});
   console.log(JSON.stringify({run:__ENV.RUN_ID,receiver:__VU,room,published:sequence,lastSeen:last,heartbeat}));
   if (Date.now()>=deadline) sleep(5);

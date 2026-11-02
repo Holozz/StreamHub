@@ -17,6 +17,7 @@ $stepSeconds=if($Smoke){60}else{600}
 $steadySeconds=if($Smoke){120}else{1800}
 $run=[DateTime]::UtcNow.ToString('yyyyMMddTHHmmssZ')
 $manifest=@{run=$run;utc=[DateTime]::UtcNow.ToString('o');commit=(& git -C $root rev-parse HEAD);os=[Environment]::OSVersion.VersionString;cpus=[Environment]::ProcessorCount;scenario=$Scenario;smoke=[bool]$Smoke;start=$Start;steps=$Steps;parameters=@{}}
+$manifest.worktreeDirty=[bool](& git -C $root status --porcelain)
 foreach($name in @('BASE_URL','WS_URL','KIND','ROOM_ID','ROOM_IDS','ACTIVITY_ID','CHAT_INTERVAL_MS','ROLE','CLOCK_OFFSET_MS','CLOCK_UNCERTAINTY_MS','SUT_RESOURCES','JAVA_TOOL_OPTIONS','AUTH_DB_POOL_MAX_SIZE','USER_DB_POOL_MAX_SIZE','LIVE_DB_POOL_MAX_SIZE','GATEWAY_IP_RATE','CHAT_ROOM_RATE','STREAMHUB_MAX_SESSIONS','STREAMHUB_SEND_THREADS')) {
     $manifest.parameters[$name]=[Environment]::GetEnvironmentVariable($name)
 }
@@ -30,7 +31,7 @@ function Invoke-Load([int]$Amount,[string]$Phase,[int]$Seconds) {
     $summary=Join-Path $out "$run-$Phase-$Amount-summary.json"
     $log=Join-Path $out "$run-$Phase-$Amount.log"
     if ($Scenario -eq 'http') {
-        & k6 run --summary-export $summary (Join-Path $PSScriptRoot "k6/$script") *> $log
+        & k6 run --address '127.0.0.1:0' --summary-export $summary (Join-Path $PSScriptRoot "k6/$script") *> $log
         return $LASTEXITCODE
     }
     $env:AUDIT='1'; $env:ROLE='receiver'
@@ -45,7 +46,7 @@ function Invoke-Load([int]$Amount,[string]$Phase,[int]$Seconds) {
     $receiverAudit=Join-Path $out "$run-$Phase-$Amount-receiver-audit.log"
     $pubOptions=@{
         FilePath=(Get-Command k6).Source
-        ArgumentList=@('run','--log-format','json','-e','ROLE=publisher','-e','CONNECT_RATE=1','-e',"VUS=$publishers",'--console-output',('"'+$publisherAudit+'"'),('"'+(Join-Path $PSScriptRoot "k6/$script")+'"'))
+        ArgumentList=@('run','--address','127.0.0.1:0','--log-format','json','-e','ROLE=publisher','-e','CONNECT_RATE=1','-e',"VUS=$publishers",'--console-output',('"'+$publisherAudit+'"'),('"'+(Join-Path $PSScriptRoot "k6/$script")+'"'))
         PassThru=$true
         RedirectStandardOutput=(Join-Path $out "$run-$Phase-$Amount-publisher.log")
         RedirectStandardError=(Join-Path $out "$run-$Phase-$Amount-publisher-error.log")
@@ -60,7 +61,7 @@ function Invoke-Load([int]$Amount,[string]$Phase,[int]$Seconds) {
             if ($IsWindows -or $PSVersionTable.PSEdition -eq 'Desktop') {$slowOptions.WindowStyle='Hidden'}
             $slowProcess=Start-Process @slowOptions
         }
-        & k6 run --log-format json --summary-export $summary --console-output $receiverAudit (Join-Path $PSScriptRoot "k6/$script") *> $log
+        & k6 run --address '127.0.0.1:0' --log-format json --summary-export $summary --console-output $receiverAudit (Join-Path $PSScriptRoot "k6/$script") *> $log
         $code=$LASTEXITCODE
         $publisher.WaitForExit(($Seconds+30)*1000) | Out-Null
         if (!$publisher.HasExited -or $publisher.ExitCode -ne 0) {$code=1}
