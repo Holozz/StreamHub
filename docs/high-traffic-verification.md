@@ -92,3 +92,6 @@
 - 停止应用后先恢复完整 HA 拓扑，再恢复监控。实际 Prometheus targets 中 MySQL/Redis/node exporter 均 up，mysql_up=1、redis_up=1，Grafana API 返回 database=ok。Docker Desktop 的 node-exporter 反映 Linux VM 指标，不等同于 Windows 宿主机指标。
 - Nacos1 和 Controller3 已恢复；后续负载采用完整冗余拓扑，与前述停用部分冗余节点的短时检查分开报告。
 - 恢复时一个 Live 的 MQ 客户端初始化失败，但残留非守护线程使进程仍然 running，restart policy 没有触发。提交 eeb0ff6 在 Spring 启动失败后明确退出 1。两个挂载 Live JAR 的实例先停止再构建；独立临时容器只把 MQ 地址设为 127.0.0.1:1，实际 38 秒内退出 1，临时容器已自动移除，随后恢复正常配置的双 Live。
+- 随后实际确认 8 个应用和 3 个 exporter 全部 up，启动 `20261102T062301Z` 完整拓扑的正式 100 连接预热，保留默认 5m/10m/30m 流程及原阈值。预热失败，握手成功率约 3.55%，广播 p95 15040ms，未进入后续档位或 30 分钟确认。
+- 预热期间 Prometheus 查询出现 5s 超时；采到 Docker VM 可用内存 261509120 字节（约 249MiB），Hikari pending 合计为 0。此结果表明当前资源下未达标，不能把之前精简拓扑的短时通过当作完整拓扑容量。
+- 用户授权在检查宿主机余量后将 Docker 提高到至少 12GiB；实测宿主机总内存约 15.3GiB，空闲先后约 0.86/0.79GiB，尚不足以安全扩容，未修改 .wslconfig。暂停本项目应用以释放资源；需要进一步释放宿主机内存或改用更大机器后再继续完整拓扑验收，不降低阈值。
