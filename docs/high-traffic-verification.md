@@ -91,3 +91,4 @@
 - 2026-11-02 14:08 最新完整 Maven 门禁通过：Common 1 项、Gateway Support 13 项、Live 24 项，共 38 项，零失败、零跳过；其中 Docker Redis/MySQL 集成 4 项实际执行通过。
 - 停止应用后先恢复完整 HA 拓扑，再恢复监控。实际 Prometheus targets 中 MySQL/Redis/node exporter 均 up，mysql_up=1、redis_up=1，Grafana API 返回 database=ok。Docker Desktop 的 node-exporter 反映 Linux VM 指标，不等同于 Windows 宿主机指标。
 - Nacos1 和 Controller3 已恢复；后续负载采用完整冗余拓扑，与前述停用部分冗余节点的短时检查分开报告。
+- 恢复时一个 Live 的 MQ 客户端初始化失败，但残留非守护线程使进程仍然 running，restart policy 没有触发。提交 eeb0ff6 在 Spring 启动失败后明确退出 1。两个挂载 Live JAR 的实例先停止再构建；独立临时容器只把 MQ 地址设为 127.0.0.1:1，实际 38 秒内退出 1，临时容器已自动移除，随后恢复正常配置的双 Live。
