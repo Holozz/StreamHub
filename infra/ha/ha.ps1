@@ -1,11 +1,13 @@
 param(
     [ValidateSet('init','status','stop','recover','verify')][string]$Action = 'status',
     [ValidateSet('mysql','redis','mq','nacos','media','all')][string]$Component = 'all',
-    [string]$Node
+    [string]$Node, [switch]$LowMemory
 )
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
-$compose = @('compose','-p','streamhub-ha','-f',(Join-Path $root 'docker-compose.infra-ha.yml'),'--profile','*')
+$compose = @('compose','-p','streamhub-ha','-f',(Join-Path $root 'docker-compose.infra-ha.yml'))
+if($LowMemory){$compose+=@('-f',(Join-Path $root 'docker-compose.verify-infra.yml'))}
+$compose+=@('--profile','*')
 $groups = @{
     mysql = @('mysql-1','mysql-2','mysql-3','mysql-init','mysql-router')
     redis = @('redis-1','redis-2','redis-3','sentinel-1','sentinel-2','sentinel-3')

@@ -61,3 +61,13 @@ FLV 代理可在连接错误后使用备用源站；现有长连接需要重连�
 - 切换失败先停写，核对已提交业务事实和消息位点再恢复原路由；不能同时打开新旧两个可写主。
 
 参考：[MySQL Router](https://dev.mysql.com/doc/mysql-router/8.4/en/mysql-router-installation-docker.html)、[Redis Sentinel](https://redis.io/docs/latest/operate/oss_and_stack/management/sentinel/)、[RocketMQ Controller](https://rocketmq.apache.org/docs/deploymentOperations/03autofailover/)、[SRS 故障转发](https://www.ossrs.net/lts/en-us/docs/v6/doc/forward)。
+
+
+## 可重复的本机验证
+
+- 使用 `scripts/test-docker.ps1` 运行集成门禁。Docker 29 使用兼容 API 1.44，并从活动 context 读取 endpoint；报告必须新生成且零跳过。Java 25 可通过 JvmArgs 传入显式 Mockito agent 及 Byte Buddy 兼容参数，推荐 Java 17。
+- `redis-failover.ps1`、`mysql-failover.ps1` 自动识别本演练项目的主节点，验证切换、写入及旧节点回归。MySQL 探针使用独立 streamhub_ha_drill 库，不污染 Flyway 业务 schema。
+- Redis/Sentinel 使用隔离子网的固定地址，避免 Docker 停止节点时 DNS 查询阻塞 Sentinel。默认子网 172.30.240.0/24，可用 HA_NETWORK_PREFIX 更换；不得与现有网络重叠。
+- MySQL Shell 以 --no-defaults 启动；Clone 重启由容器 restart policy 接管。已有 metadata 的完全停机恢复使用 AdminAPI 比较 GTID，禁止 force 或删除 metadata；再次初始化会连接当前可写主。
+- 内存不足 16 GiB 的本机可在 ha.ps1 加 `-LowMemory`，使用 docker-compose.verify-infra.yml 的显式演练堆及数据库参数。它不代表生产推荐规格。
+- Maven 和前端构建完成后，可叠加 docker-compose.verify.yml 挂载新产物，并以 `--no-build` 复用已有 Java 17/Nginx 运行镜像。此配置使用较小验证堆，所有结果必须携带它的参数。正式部署仍重新构建镜像。

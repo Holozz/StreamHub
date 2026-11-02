@@ -1,6 +1,6 @@
 param(
     [ValidateSet('http','websocket')][string]$Scenario='http',
-    [int]$Start=10, [int]$Steps=8, [string]$OutputDirectory='load-tests/results'
+    [int]$Start=10, [int]$Steps=8, [string]$OutputDirectory='load-tests/results', [switch]$Smoke
 )
 $ErrorActionPreference='Stop'
 if (!(Get-Command k6 -ErrorAction SilentlyContinue)) { throw 'Install k6 on the independent load generator first.' }
@@ -12,8 +12,11 @@ New-Item -ItemType Directory -Path $out -Force | Out-Null
 $activityIndex=0
 $activities=($env:SECKILL_ACTIVITY_IDS -split ',')
 if ($Scenario -eq 'http' -and ($env:KIND -ne 'gift') -and $activities.Count -lt ($Steps+2)) {throw 'Set SECKILL_ACTIVITY_IDS to fresh activities for warmup, every step, and steady confirmation.'}
+$warmupSeconds=if($Smoke){30}else{300}
+$stepSeconds=if($Smoke){60}else{600}
+$steadySeconds=if($Smoke){120}else{1800}
 $run=[DateTime]::UtcNow.ToString('yyyyMMddTHHmmssZ')
-$manifest=@{run=$run;utc=[DateTime]::UtcNow.ToString('o');commit=(& git -C $root rev-parse HEAD);os=[Environment]::OSVersion.VersionString;cpus=[Environment]::ProcessorCount;scenario=$Scenario;start=$Start;steps=$Steps;parameters=@{}}
+$manifest=@{run=$run;utc=[DateTime]::UtcNow.ToString('o');commit=(& git -C $root rev-parse HEAD);os=[Environment]::OSVersion.VersionString;cpus=[Environment]::ProcessorCount;scenario=$Scenario;smoke=[bool]$Smoke;start=$Start;steps=$Steps;parameters=@{}}
 foreach($name in @('BASE_URL','WS_URL','KIND','ROOM_ID','ROOM_IDS','ACTIVITY_ID','CHAT_INTERVAL_MS','ROLE','CLOCK_OFFSET_MS','CLOCK_UNCERTAINTY_MS','SUT_RESOURCES','JAVA_TOOL_OPTIONS','AUTH_DB_POOL_MAX_SIZE','USER_DB_POOL_MAX_SIZE','LIVE_DB_POOL_MAX_SIZE','GATEWAY_IP_RATE','CHAT_ROOM_RATE','STREAMHUB_MAX_SESSIONS','STREAMHUB_SEND_THREADS')) {
     $manifest.parameters[$name]=[Environment]::GetEnvironmentVariable($name)
 }
@@ -70,13 +73,14 @@ function Invoke-Load([int]$Amount,[string]$Phase,[int]$Seconds) {
     }
 }
 # Warmup is recorded separately; a failing warmup does not establish a usable baseline.
-if ((Invoke-Load $Start 'warmup' 300) -ne 0) { throw 'Warmup failed. Inspect metrics and credentials before increasing load.' }
+if ((Invoke-Load $Start 'warmup' $warmupSeconds) -ne 0) { throw 'Warmup failed. Inspect metrics and credentials before increasing load.' }
 $lastGood=0
 $amount=$Start
 for($step=0;$step -lt $Steps;$step++) {
-    if ((Invoke-Load $amount 'step' 600) -ne 0) { break }
+    if ((Invoke-Load $amount 'step' $stepSeconds) -ne 0) { break }
     $lastGood=$amount; $amount=[Math]::Ceiling($amount*1.25)
 }
 if (!$lastGood) { throw 'No load level met acceptance criteria.' }
-if ((Invoke-Load $lastGood 'steady' 1800) -ne 0) { throw '30-minute confirmation failed; report the bottleneck and lower load.' }
+if ((Invoke-Load $lastGood 'steady' $steadySeconds) -ne 0) { throw '30-minute confirmation failed; report the bottleneck and lower load.' }
+if($Smoke){Write-Output "SMOKE checks passed; this short run does not establish capacity.";exit 0}
 Write-Output "Stable candidate=$lastGood. Review acceptance/rejection ratios, resource trends, broadcast audit and final business facts before declaring capacity."

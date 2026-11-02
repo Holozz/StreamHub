@@ -80,3 +80,4 @@ release.properties
 
 # Python validation caches
 __pycache__/
+.tools/

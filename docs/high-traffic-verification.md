@@ -12,14 +12,14 @@
 | PowerShell、Node 压测脚本 | 语法检查通过 | 未运行 k6 压测 |
 | 广播审计器 | 正常送达、尾部缺失、不完整输入三种合成数据检查通过 | 不是实际网络负载结果 |
 | Redis/MySQL 集成测试 | 4 项实际执行通过 | Docker 29.7.2；指定 API 1.44 和活动 Docker endpoint，scripts/test-docker.ps1 校验报告新鲜度及零跳过 |
-| HA 初始化、切主和恢复 | 进行中 | 已启动隔离集群；实际演练发现并修正 MySQL Shell 默认连接、Clone 重启策略及 Sentinel DNS 阻塞 |
+| HA 初始化、切主和恢复 | Redis/MySQL 已完成；其余进行中 | 空闲复测 Redis 8481ms，MySQL Router 写入恢复 6101ms；旧节点回归、前后数据核验通过；MySQL 完全停机后已按 GTID 安全重启 |
 | 变更前后性能与容量 | 未测量 | 不用历史短连接数据或合成数据替代新基线 |
 
 此前因 Docker 不可用跳过、现已实际通过的四项分别为已有 Presence Redis 测试两项、新增跨实例额度测试一项、新增 MySQL/Redis 库存一致性测试一项。后者包括 Redis 库存损坏、数据库库存上限、重复关闭、重建与预扣并发、Outbox 失败后的事务回滚。
 
 ## 待运行的验收
 
-1. 已执行 Docker 集成门禁，34 项测试全部通过；补充 Java 17 容器运行验收。
+1. 已执行 Docker 集成门禁，34 项测试全部通过；Java 17.0.20 容器中 8 个应用实例已成功启动，隔离业务库 V1～V8 实际迁移通过。
 2. 暂停旧活动写入，执行库存 preflight，按维护手册迁移 V8；迁移前后逐活动核对 PENDING/SUCCESS 与 reserved_count。
 3. 初始化独立 HA 环境，逐组件执行停止主节点、恢复和业务数据核验，记录恢复时间及差异。
 4. 固定被测资源及独立压测机，保存初始基线；按每级 10 分钟加压、上一稳定档 30 分钟确认，归档 Prometheus 时序和原始审计日志。
@@ -33,3 +33,13 @@
 | 容量确认 | 各场景满足既定 SLO 的稳定档、资源配置、保护阈值及首先触发的瓶颈 |
 
 操作说明：[修复手册](high-traffic-hardening.md)、[HA 演练](../infra/ha/README.md)、[容量验证](../load-tests/README.md)。
+
+
+## 本机运行续验
+
+- 第一笔实现提交：c3a8428。Docker 29.7.2、16 vCPU、约 7.4 GiB；仅操作 StreamHub 容器，无关 PostgreSQL 未改动。
+- MySQL Router 单主故障：6101ms 恢复可写，原节点回归 ONLINE，前后探针数据一致。完全停机后，AdminAPI 选择 GTID 最先进节点安全恢复，没有 force 或删除 metadata。
+- Redis Sentinel 单主故障：初轮在并行 Clone 负载下发生 TILT，约 44.9s；空闲复测 8481ms，旧主回归副本、数据和新写入均保留。固定 IP 消除了停止容器引发的 DNS 阻塞。
+- 三 Nacos、三 Controller、双 Broker、双 NameServer 和双 SRS 已启动；MQ 双副本消息探针返回 SEND_OK，后续故障验证进行中。
+- 新产物在 Java 17.0.20 容器中运行，双 Live/双网关完整链路可达，V8 在隔离业务库实际迁移通过。
+- 第一轮 60s、5 req/s 冷态送礼检查：288 次受理、系统错误 0、无未完成订单；成功 API p95=164.35ms；订单完成 p95=6.67s，12 个 dropped iterations。因此该轮未达到容量验收，不把它写成稳定容量；需排除压测 VU 分配不足和新 Topic 消费冷启动后复测。

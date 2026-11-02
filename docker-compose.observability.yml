@@ -13,5 +13,5 @@ services:
   node-exporter:
     image: prom/node-exporter:v1.8.2
     command: ["--path.rootfs=/host"]
-    volumes: ["/:/host:ro,rslave"]
+    volumes: ["/:/host:ro"]
     networks: [streamhub]
