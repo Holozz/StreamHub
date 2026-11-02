@@ -84,3 +84,10 @@
 - 最新 34 项非 Docker 测试全部通过；加上此前实际执行的 4 项 Docker 集成测试，当前新增代码均有对应通过记录，但没有把分开运行的结果伪称为一次最新 38 项完整门禁。
 - 短时结果仅验证保护、广播和交易功能链路，不能证明最大容量、30 分钟稳定性或宿主机容灾。正式容量验收、多房间和节点重启负载仍需在有足够资源且独立的压测环境完成。
 - 最后的监控在线核验未完成：Prometheus HTTP 端口连接被拒绝，检查时 Prometheus 和 MySQL exporter 均已退出（255），此前日志显示 Prometheus 配置已加载并就绪。退出根因尚未确认，不把配置就绪当作持续采集通过。
+
+## 继续验收：重启策略和在线采集
+
+- 发现 Docker 重启后，只有已配置 restart policy 的 MySQL 和应用恢复，多数 HA 依赖及监控仍停止，应用反复启动失败。提交 3dc503f 为长期运行的 Redis、Sentinel、Router、MQ、Nacos、SRS 和监控补齐 unless-stopped；初始化任务仍为一次性。该策略不替代完全停机后按 GTID 核验 MySQL 集群及依赖就绪检查。
+- 2026-11-02 14:08 最新完整 Maven 门禁通过：Common 1 项、Gateway Support 13 项、Live 24 项，共 38 项，零失败、零跳过；其中 Docker Redis/MySQL 集成 4 项实际执行通过。
+- 停止应用后先恢复完整 HA 拓扑，再恢复监控。实际 Prometheus targets 中 MySQL/Redis/node exporter 均 up，mysql_up=1、redis_up=1，Grafana API 返回 database=ok。Docker Desktop 的 node-exporter 反映 Linux VM 指标，不等同于 Windows 宿主机指标。
+- Nacos1 和 Controller3 已恢复；后续负载采用完整冗余拓扑，与前述停用部分冗余节点的短时检查分开报告。
