@@ -72,3 +72,4 @@ FLV 代理可在连接错误后使用备用源站；现有长连接需要重连�
 - MySQL Shell 以 --no-defaults 启动；Clone 重启由容器 restart policy 接管。已有 metadata 的完全停机恢复使用 AdminAPI 比较 GTID，禁止 force 或删除 metadata；再次初始化会连接当前可写主。
 - 内存不足 16 GiB 的本机可在 ha.ps1 加 `-LowMemory`，使用 docker-compose.verify-infra.yml 的显式演练堆及数据库参数。它不代表生产推荐规格。
 - Maven 和前端构建完成后，可叠加 docker-compose.verify.yml 挂载新产物，并以 `--no-build` 复用已有 Java 17/Nginx 运行镜像。此配置使用较小验证堆，所有结果必须携带它的参数。正式部署仍重新构建镜像。
+- 挂载 JAR 的服务必须先停止，再执行 Maven package，完成后重新创建对应容器。运行中的 JVM 会延迟读取依赖类，覆盖其挂载 JAR 可触发 ClassNotFoundException/NoClassDefFoundError。压测期间禁止构建、替换产物或调整资源；发生此类干扰的测试轮必须作废并重跑。

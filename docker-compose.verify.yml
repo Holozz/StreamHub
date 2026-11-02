@@ -1,4 +1,5 @@
 # Local rehearsal: build with mvn package and npm run build first; use --no-build.
+# Stop affected services before rebuilding mounted JARs; recreate them after packaging.
 services:
   auth-service:
     volumes:
