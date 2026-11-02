@@ -65,3 +65,5 @@ run-capacity.ps1 执行 5 分钟预热、每级 10 分钟、每级约增加 25%�
 准备隔离数据可运行 `python load-tests/prepare-fixtures.py --users 20`；它通过真实网关创建测试账户、测试余额、直播间和活动，凭据写入被忽略的 results/fixture.json。禁止指向生产。`run-capacity.ps1 -Smoke -Steps 1` 仅执行 30s/60s/120s 的短时检查，manifest 标记 smoke=true，不构成容量结论。完整验收仍使用默认 5m/10m/30m。
 
 隔离 HA 环境及测试数据就绪后，运行 `python load-tests/ha-business-drill.py`，依次停止并恢复当前 Broker 主节点、Controller 主节点、一个 NameServer 和一个 Nacos，通过网关订单、Outbox 及数据库流水核验业务效果。脚本只操作 `streamhub-ha` 项目，依赖 Docker CLI 和 Python 标准库。执行期间不要对同一测试钱包发起其他交易；输出位于 results/ha-business-drill.json。各步骤超时即失败，不能把失败输出当作验收记录。
+
+媒体诊断使用 `node load-tests/media-failover.mjs`，依赖前端 Playwright、可用的 Chromium 和 FFmpeg；可用 CHROMIUM_PATH、FFMPEG_PATH 指定本机可执行文件。它向隔离 SRS 推送合成画面，实际浏览器解码后停止 srs-1，再向备用源推流并检查画面是否继续前进，最后恢复 srs-1。报告写入 results/media-failover.json，失败保留最后播放器状态和媒体 HTTP 状态。当前媒体恢复尚未验收通过；此脚本用于继续诊断，不能作为通过证明。请勿在有其他推流者使用同一测试直播间时运行。
