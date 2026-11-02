@@ -18,6 +18,7 @@ const ramp=Number(__ENV.RAMP_SECONDS || Math.ceil(Number(__ENV.VUS || 100)/conne
 const stageSeconds=hold+ramp;
 const rooms=(__ENV.ROOM_IDS || __ENV.ROOM_ID || '1').split(',');
 export const options = {
+  summaryTrendStats: ['avg','min','med','max','p(90)','p(95)','p(99)'],
   scenarios:{connections:{executor:'constant-vus',vus:Number(__ENV.VUS || 100),duration:`${stageSeconds}s`,gracefulStop:'15s'}},
   thresholds:{...((__ENV.ROLE || 'receiver')==='publisher' ? {chat_acceptance:['rate>0.9']} : {}),handshake_success:['rate>0.99'],broadcast_delay:['p(95)<300'],broadcast_received:['count>0']},
 };
