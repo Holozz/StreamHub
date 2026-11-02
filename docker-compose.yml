@@ -354,6 +354,7 @@ services:
     networks: [streamhub]
 
   prometheus:
+    restart: unless-stopped
     image: prom/prometheus:v2.53.3
     command:
       - --config.file=/etc/prometheus/prometheus.yml
@@ -367,6 +368,7 @@ services:
     networks: [streamhub]
 
   grafana:
+    restart: unless-stopped
     image: grafana/grafana:11.2.0
     depends_on:
       - prometheus

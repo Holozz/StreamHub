@@ -109,6 +109,7 @@ services:
     networks:
     - streamhub
   mysql-router:
+    restart: unless-stopped
     image: container-registry.oracle.com/mysql/community-router:8.4
     environment:
       MYSQL_HOST: mysql-1
@@ -126,6 +127,7 @@ services:
     networks:
     - streamhub
   redis-1:
+    restart: unless-stopped
     image: redis:7.4-alpine
     hostname: redis-1
     command:
@@ -152,6 +154,7 @@ services:
       streamhub:
         ipv4_address: ${HA_NETWORK_PREFIX:-172.30.240}.11
   redis-2:
+    restart: unless-stopped
     image: redis:7.4-alpine
     hostname: redis-2
     command:
@@ -181,6 +184,7 @@ services:
       streamhub:
         ipv4_address: ${HA_NETWORK_PREFIX:-172.30.240}.12
   redis-3:
+    restart: unless-stopped
     image: redis:7.4-alpine
     hostname: redis-3
     command:
@@ -210,6 +214,7 @@ services:
       streamhub:
         ipv4_address: ${HA_NETWORK_PREFIX:-172.30.240}.13
   sentinel-1:
+    restart: unless-stopped
     image: redis:7.4-alpine
     hostname: sentinel-1
     command:
@@ -243,6 +248,7 @@ services:
       INITIAL_MASTER_IP: ${HA_NETWORK_PREFIX:-172.30.240}.11
       SENTINEL_IP: ${HA_NETWORK_PREFIX:-172.30.240}.21
   sentinel-2:
+    restart: unless-stopped
     image: redis:7.4-alpine
     hostname: sentinel-2
     command:
@@ -276,6 +282,7 @@ services:
       INITIAL_MASTER_IP: ${HA_NETWORK_PREFIX:-172.30.240}.11
       SENTINEL_IP: ${HA_NETWORK_PREFIX:-172.30.240}.22
   sentinel-3:
+    restart: unless-stopped
     image: redis:7.4-alpine
     hostname: sentinel-3
     command:
@@ -309,6 +316,7 @@ services:
       INITIAL_MASTER_IP: ${HA_NETWORK_PREFIX:-172.30.240}.11
       SENTINEL_IP: ${HA_NETWORK_PREFIX:-172.30.240}.23
   namesrv-1:
+    restart: unless-stopped
     image: apache/rocketmq:5.3.1
     command:
     - sh
@@ -320,6 +328,7 @@ services:
     networks:
     - streamhub
   namesrv-2:
+    restart: unless-stopped
     image: apache/rocketmq:5.3.1
     command:
     - sh
@@ -331,6 +340,7 @@ services:
     networks:
     - streamhub
   controller-1:
+    restart: unless-stopped
     image: apache/rocketmq:5.3.1
     hostname: controller-1
     user: 0:0
@@ -349,6 +359,7 @@ services:
     networks:
     - streamhub
   controller-2:
+    restart: unless-stopped
     image: apache/rocketmq:5.3.1
     hostname: controller-2
     user: 0:0
@@ -367,6 +378,7 @@ services:
     networks:
     - streamhub
   controller-3:
+    restart: unless-stopped
     image: apache/rocketmq:5.3.1
     hostname: controller-3
     user: 0:0
@@ -385,6 +397,7 @@ services:
     networks:
     - streamhub
   broker-1:
+    restart: unless-stopped
     image: apache/rocketmq:5.3.1
     hostname: broker-1
     user: 0:0
@@ -409,6 +422,7 @@ services:
     networks:
     - streamhub
   broker-2:
+    restart: unless-stopped
     image: apache/rocketmq:5.3.1
     hostname: broker-2
     user: 0:0
@@ -471,6 +485,7 @@ services:
     networks:
     - streamhub
   nacos-1:
+    restart: unless-stopped
     image: nacos/nacos-server:v2.4.3
     hostname: nacos-1
     environment:
@@ -504,6 +519,7 @@ services:
     networks:
     - streamhub
   nacos-2:
+    restart: unless-stopped
     image: nacos/nacos-server:v2.4.3
     hostname: nacos-2
     environment:
@@ -537,6 +553,7 @@ services:
     networks:
     - streamhub
   nacos-3:
+    restart: unless-stopped
     image: nacos/nacos-server:v2.4.3
     hostname: nacos-3
     environment:
@@ -570,6 +587,7 @@ services:
     networks:
     - streamhub
   srs-1:
+    restart: unless-stopped
     image: ossrs/srs:6
     command:
     - ./objs/srs
@@ -588,6 +606,7 @@ services:
       CANDIDATE: ${MEDIA_PUBLIC_IP:-127.0.0.1}
       SRS_RTC_SERVER_LISTEN: '18001'
   srs-2:
+    restart: unless-stopped
     image: ossrs/srs:6
     command:
     - ./objs/srs
@@ -606,6 +625,7 @@ services:
       CANDIDATE: ${MEDIA_PUBLIC_IP:-127.0.0.1}
       SRS_RTC_SERVER_LISTEN: '18002'
   media-proxy:
+    restart: unless-stopped
     image: nginx:1.27-alpine
     volumes:
     - ./infra/ha/media.conf:/etc/nginx/nginx.conf:ro
