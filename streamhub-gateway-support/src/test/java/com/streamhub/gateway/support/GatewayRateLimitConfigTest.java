@@ -7,9 +7,31 @@ import org.springframework.mock.http.server.reactive.MockServerHttpRequest;
 import org.springframework.mock.web.server.MockServerWebExchange;
 
 class GatewayRateLimitConfigTest {
+    @Test void unqualifiedGatewayFactoryInjectionSelectsTheRouteScopedResolver() {
+        try (var context=new org.springframework.context.annotation.AnnotationConfigApplicationContext(GatewayRateLimitConfig.class)) {
+            assertThat(context.getBean(org.springframework.cloud.gateway.filter.ratelimit.KeyResolver.class))
+                .isSameAs(context.getBean("routeClientIpKeyResolver"));
+        }
+    }
+
+    @Test void routesAndAdmissionDoNotShareTheSameRedisBucketId() {
+        var config=new GatewayRateLimitConfig();
+        var raw=config.clientIpKeyResolver("");
+        var scoped=config.routeClientIpKeyResolver(raw);
+        var exchange=MockServerWebExchange.from(MockServerHttpRequest.get("/")
+            .remoteAddress(new InetSocketAddress("127.0.0.2",1234)).build());
+        var route=org.mockito.Mockito.mock(org.springframework.cloud.gateway.route.Route.class);
+        org.mockito.Mockito.when(route.getId()).thenReturn("auth-service");
+        exchange.getAttributes().put(org.springframework.cloud.gateway.support.ServerWebExchangeUtils.GATEWAY_ROUTE_ATTR,route);
+        assertThat(scoped.resolve(exchange).block()).isEqualTo("route:auth-service:127.0.0.2");
+        org.mockito.Mockito.when(route.getId()).thenReturn("live-service-ws");
+        assertThat(scoped.resolve(exchange).block()).isEqualTo("route:live-service-ws:127.0.0.2");
+        assertThat(raw.resolve(exchange).block()).isEqualTo("127.0.0.2");
+    }
+
     @Test void coarseLimitRejectsBeforeAuthenticationAndForwarding() {
         var limiter=org.mockito.Mockito.mock(org.springframework.cloud.gateway.filter.ratelimit.RedisRateLimiter.class);
-        org.mockito.Mockito.when(limiter.isAllowed("pre-auth","peer")).thenReturn(reactor.core.publisher.Mono.just(
+        org.mockito.Mockito.when(limiter.isAllowed("pre-auth","pre-auth:peer")).thenReturn(reactor.core.publisher.Mono.just(
             new org.springframework.cloud.gateway.filter.ratelimit.RateLimiter.Response(false,java.util.Map.of())));
         var filter=new PreAuthenticationRateLimitFilter().preAuthenticationFilter(limiter,
             exchange -> reactor.core.publisher.Mono.just("peer"),new com.fasterxml.jackson.databind.ObjectMapper(),"enforce");

@@ -9,7 +9,7 @@
 | 前端单元测试 | 6 个文件、11 项通过 | 包括新增媒体重试与卸载清理测试 |
 | Compose 配置 | 基础＋固定资源＋监控、基础设施 HA、应用 HA＋固定资源三组解析通过 | 仅静态解析，不等于容器启动或故障切换通过 |
 | 数据库连接预算 | 默认最大副本组合总预算 120，不超过 200×80%=160 | Reserved=40，包括 Nacos 和运维等连接；实际生产必须重算 |
-| PowerShell、Node 压测脚本 | 语法检查通过 | 未运行 k6 压测 |
+| PowerShell、Node 压测脚本 | 语法检查通过；HTTP/WS 短时检查已运行 | 存在失败阈值，不能作为容量结论 |
 | 广播审计器 | 正常送达、尾部缺失、不完整输入三种合成数据检查通过 | 不是实际网络负载结果 |
 | Redis/MySQL 集成测试 | 4 项实际执行通过 | Docker 29.7.2；指定 API 1.44 和活动 Docker endpoint，scripts/test-docker.ps1 校验报告新鲜度及零跳过 |
 | HA 初始化、切主和恢复 | Redis/MySQL 已完成；其余进行中 | 空闲复测 Redis 8481ms，MySQL Router 写入恢复 6101ms；旧节点回归、前后数据核验通过；MySQL 完全停机后已按 GTID 安全重启 |
@@ -40,6 +40,15 @@
 - 第一笔实现提交：c3a8428。Docker 29.7.2、16 vCPU、约 7.4 GiB；仅操作 StreamHub 容器，无关 PostgreSQL 未改动。
 - MySQL Router 单主故障：6101ms 恢复可写，原节点回归 ONLINE，前后探针数据一致。完全停机后，AdminAPI 选择 GTID 最先进节点安全恢复，没有 force 或删除 metadata。
 - Redis Sentinel 单主故障：初轮在并行 Clone 负载下发生 TILT，约 44.9s；空闲复测 8481ms，旧主回归副本、数据和新写入均保留。固定 IP 消除了停止容器引发的 DNS 阻塞。
-- 三 Nacos、三 Controller、双 Broker、双 NameServer 和双 SRS 已启动；MQ 双副本消息探针返回 SEND_OK，后续故障验证进行中。
+- 三 Nacos、三 Controller、双 Broker、双 NameServer 和双 SRS 已启动；MQ 双副本消息探针返回 SEND_OK。
 - 新产物在 Java 17.0.20 容器中运行，双 Live/双网关完整链路可达，V8 在隔离业务库实际迁移通过。
 - 第一轮 60s、5 req/s 冷态送礼检查：288 次受理、系统错误 0、无未完成订单；成功 API p95=164.35ms；订单完成 p95=6.67s，12 个 dropped iterations。因此该轮未达到容量验收，不把它写成稳定容量；需排除压测 VU 分配不足和新 Topic 消费冷启动后复测。
+
+## 后续故障与压测发现
+
+- `ha-business-drill.py` 已经通过真实网关送礼链路执行：Broker 主节点停止后发生选主，因不足两个同步副本，订单和 Outbox 保持 PENDING；恢复副本后待处理订单 11093ms 完成，整个演练 28330ms。
+- Controller 主节点 controller-2 停止后由 controller-1 接替，测试订单 576ms 完成；停止一个 NameServer 后通过另一节点验证路由，订单 578ms 完成；停止一个 Nacos 后仍发现两个健康 Live 实例，订单 583ms 完成。这些是单笔观察值，不是 p95 或恢复时间承诺。
+- 上述演练合计 5 笔成功订单、10 条流水，发送方扣减和主播收入各 5，无重复业务效果。所有演练节点在 finally 中恢复。
+- WS 短时检查未通过：握手成功率 45.71%，存在 Ticket 429。定位到 Spring RedisRateLimiter 按 id 而非 routeId 划分桶，鉴权前粗限流与不同路由错误地共享 IP 桶。现已给粗限流和各路由增加独立命名空间，并验证默认 KeyResolver 注入。新增回归后网关相关 9 项测试通过；修复后的运行复测尚未完成。
+- 实际浏览器曾成功播放合成媒体，但源站停止、备用推流后的恢复检查超时。媒体演练仍待诊断，未标记通过。
+- 在全量集群运行期间再次启动 Testcontainers MySQL 后，Docker 后端持续报告 `no route to host`，容器查询失败，完整测试重跑与复测中断。尚未证实根因；此前 34 项完整测试的成功记录仍有效，但不能算作此次修复后的全量结果。未重启 Docker，以免中断无关 PostgreSQL。

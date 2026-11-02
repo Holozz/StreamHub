@@ -31,7 +31,8 @@ public class PreAuthenticationRateLimitFilter {
             if ("disabled".equals(mode) || "OPTIONS".equals(exchange.getRequest().getMethod().name())
                     || exchange.getRequest().getPath().value().startsWith("/actuator/")) return chain.filter(exchange);
             // Do not attach an error handler around the downstream chain: it may have committed a response.
-            return resolver.resolve(exchange).flatMap(key -> limiter.isAllowed("pre-auth", key))
+            // RedisRateLimiter namespaces keys by id, not by its routeId argument.
+            return resolver.resolve(exchange).flatMap(key -> limiter.isAllowed("pre-auth", "pre-auth:" + key))
                 .map(result -> result.isAllowed() || "observe".equals(mode) ? 0 : 429)
                 .onErrorReturn(503)
                 .flatMap(status -> status == 0 ? chain.filter(exchange) : reject(exchange, status));

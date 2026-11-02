@@ -22,6 +22,7 @@ foreach($name in @('BASE_URL','WS_URL','KIND','ROOM_ID','ROOM_IDS','ACTIVITY_ID'
 }
 $manifest | ConvertTo-Json -Depth 5 | Set-Content (Join-Path $out "$run-manifest.json")
 function Invoke-Load([int]$Amount,[string]$Phase,[int]$Seconds) {
+    $env:K6_ADDRESS='127.0.0.1:0'
     $env:RUN_ID="$run-$Phase-$Amount"
     if ($Scenario -eq 'http' -and ($env:KIND -ne 'gift')) {$env:ACTIVITY_ID=$activities[$script:activityIndex];$script:activityIndex++}
     if ($Scenario -eq 'http') { $env:RATE="$Amount"; $env:DURATION="$($Seconds)s"; $script='http.js' }

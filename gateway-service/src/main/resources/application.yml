@@ -31,7 +31,7 @@ spring:
           filters:
             - name: RequestRateLimiter
               args:
-                key-resolver: "#{@clientIpKeyResolver}"
+                key-resolver: "#{@routeClientIpKeyResolver}"
                 redis-rate-limiter.replenishRate: ${AUTH_RATE_LIMIT_RPS:10}
                 redis-rate-limiter.burstCapacity: ${AUTH_RATE_LIMIT_BURST:20}
             - name: CircuitBreaker

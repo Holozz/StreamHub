@@ -59,7 +59,9 @@ run-capacity.ps1 执行 5 分钟预热、每级 10 分钟、每级约增加 25%�
 
 分别给出 API 请求/受理 QPS、持续连接数、实际广播频率及正常客户端 p95、成功交易完成速率及 p95。记录限流配置和资源瓶颈；单房间消息上限先触发时，结果是保护阈值，不能冒充硬件极限。独立保护压力测试可以降低阈值观察拒绝效果，但不能覆盖正式报告。
 
-结果保存到被忽略的 `load-tests/results`；归档只提交脱敏的报告。历史 20 VU 结果保留在 `docs/performance-baseline.md`，不能替代新脚本的新基线。目前开发环境 Docker 引擎不可用，未执行新的容量或 HA 演练，所有容量数字待实际运行后填写。
+结果保存到被忽略的 `load-tests/results`；归档只提交脱敏的报告。历史 20 VU 结果保留在 `docs/performance-baseline.md`，不能替代新脚本的新基线。当前短时检查和 HA 实测见 [验证记录](../docs/high-traffic-verification.md)，尚无达到完整稳态验收的容量结论。
 
 
 准备隔离数据可运行 `python load-tests/prepare-fixtures.py --users 20`；它通过真实网关创建测试账户、测试余额、直播间和活动，凭据写入被忽略的 results/fixture.json。禁止指向生产。`run-capacity.ps1 -Smoke -Steps 1` 仅执行 30s/60s/120s 的短时检查，manifest 标记 smoke=true，不构成容量结论。完整验收仍使用默认 5m/10m/30m。
+
+隔离 HA 环境及测试数据就绪后，运行 `python load-tests/ha-business-drill.py`，依次停止并恢复当前 Broker 主节点、Controller 主节点、一个 NameServer 和一个 Nacos，通过网关订单、Outbox 及数据库流水核验业务效果。脚本只操作 `streamhub-ha` 项目，依赖 Docker CLI 和 Python 标准库。执行期间不要对同一测试钱包发起其他交易；输出位于 results/ha-business-drill.json。各步骤超时即失败，不能把失败输出当作验收记录。

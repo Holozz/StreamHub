@@ -31,7 +31,7 @@ spring:
           filters:
             - name: RequestRateLimiter
               args:
-                key-resolver: "#{@clientIpKeyResolver}"
+                key-resolver: "#{@routeClientIpKeyResolver}"
                 redis-rate-limiter.replenishRate: ${WS_HANDSHAKE_RATE_LIMIT_RPS:50}
                 redis-rate-limiter.burstCapacity: ${WS_HANDSHAKE_RATE_LIMIT_BURST:100}
 
