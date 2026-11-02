@@ -68,6 +68,7 @@ FLV 代理可在连接错误后使用备用源站；现有长连接需要重连�
 - 使用 `scripts/test-docker.ps1` 运行集成门禁。Docker 29 使用兼容 API 1.44，并从活动 context 读取 endpoint；报告必须新生成且零跳过。Java 25 可通过 JvmArgs 传入显式 Mockito agent 及 Byte Buddy 兼容参数，推荐 Java 17。
 - `redis-failover.ps1`、`mysql-failover.ps1` 自动识别本演练项目的主节点，验证切换、写入及旧节点回归。MySQL 探针使用独立 streamhub_ha_drill 库，不污染 Flyway 业务 schema。
 - Redis/Sentinel 使用隔离子网的固定地址，避免 Docker 停止节点时 DNS 查询阻塞 Sentinel。默认子网 172.30.240.0/24，可用 HA_NETWORK_PREFIX 更换；不得与现有网络重叠。
+- 动态容器地址池限定为该子网的 .128/25，Redis/Sentinel 固定地址位于低地址段，避免重启时动态节点占用保留地址。已有旧网络必须停止本项目容器、保留数据卷并重建网络后才能应用 ip_range；仅重启容器不会改变网络池。
 - MySQL Shell 以 --no-defaults 启动；Clone 重启由容器 restart policy 接管。已有 metadata 的完全停机恢复使用 AdminAPI 比较 GTID，禁止 force 或删除 metadata；再次初始化会连接当前可写主。
 - 内存不足 16 GiB 的本机可在 ha.ps1 加 `-LowMemory`，使用 docker-compose.verify-infra.yml 的显式演练堆及数据库参数。它不代表生产推荐规格。
 - Maven 和前端构建完成后，可叠加 docker-compose.verify.yml 挂载新产物，并以 `--no-build` 复用已有 Java 17/Nginx 运行镜像。此配置使用较小验证堆，所有结果必须携带它的参数。正式部署仍重新构建镜像。

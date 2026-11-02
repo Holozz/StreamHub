@@ -641,3 +641,4 @@ networks:
     ipam:
       config:
       - subnet: ${HA_NETWORK_PREFIX:-172.30.240}.0/24
+        ip_range: ${HA_NETWORK_PREFIX:-172.30.240}.128/25
