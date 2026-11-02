@@ -37,8 +37,9 @@ try {
   await page.goto(`${fixture.baseUrl}/live/${fixture.roomId}`,{waitUntil:'domcontentloaded'});
   await page.waitForSelector('video',{timeout:20000});
   await page.waitForFunction(()=>{const v=document.querySelector('video');return v?.readyState>=2 && v.getVideoPlaybackQuality().totalVideoFrames>10;},null,{timeout:45000});
-  const first=await page.locator('video').evaluate(v=>({frames:v.getVideoPlaybackQuality().totalVideoFrames,time:v.currentTime}));
-  const firstMode=await page.locator('.fallback-tag').count()?'flv':'webrtc';
+  const first=await page.locator('video').evaluate(v=>({frames:v.getVideoPlaybackQuality().totalVideoFrames,time:v.currentTime,
+    transport:v.srcObject?'webrtc':v.currentSrc.startsWith('blob:')?'flv':'unknown'}));
+  const firstMode=first.transport;
   report.first=first;report.firstMode=firstMode;
   stopped=true;docker(['stop','srs-1']);
   await delay(6000);
@@ -58,8 +59,9 @@ try {
     }
     return frames>sample.frames+10 && v.currentTime>sample.time+1;
   },null,{timeout:60000});
-  const second=await page.locator('video').evaluate(v=>({frames:v.getVideoPlaybackQuality().totalVideoFrames,time:v.currentTime}));
-  const secondMode=await page.locator('.fallback-tag').count()?'flv':'webrtc';
+  const second=await page.locator('video').evaluate(v=>({frames:v.getVideoPlaybackQuality().totalVideoFrames,time:v.currentTime,
+    transport:v.srcObject?'webrtc':v.currentSrc.startsWith('blob:')?'flv':'unknown'}));
+  const secondMode=second.transport;
   Object.assign(report,{second,secondMode,recoveryMs:Date.now()-recoveryStart,passed:true});
   writeFileSync(path.join(root,'load-tests/results/media-failover.json'),JSON.stringify(report,null,2));
   console.log(JSON.stringify(report));
