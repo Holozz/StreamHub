@@ -10,6 +10,8 @@
 4. 使用 `scripts/capture-baseline.ps1` 保存提交、未提交状态、镜像 ID、容器限制、JVM 参数、连接池及 Prometheus 快照。压力前后各保存一次，并保留全程 Prometheus 时序数据。
 5. 在压测机配置 ACCESS_TOKENS、BASE_URL、WS_URL、SUT_RESOURCES 和时钟同步信息。Token 仅放环境变量，不写入日志、manifest 或仓库。
 
+完整 HA 前后快照需传入 `-InfrastructureComposeFiles @('docker-compose.infra-ha.yml','docker-compose.verify-infra.yml')`（按运行的 overlay 修改），随后执行 `python load-tests/compare-capacity-baselines.py <before> <after>` 核对容器、启动时间、JAR、资源上限和可用采集目标。快照不能代替全程资源及业务核验。
+
 ```powershell
 docker compose -f docker-compose.yml -f docker-compose.capacity.yml up -d --build
 ./scripts/check-db-budget.ps1
