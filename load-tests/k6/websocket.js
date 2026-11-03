@@ -39,7 +39,7 @@ export default function () {
   const base=__ENV.WS_URL || root.replace(/^http/,'ws');
   const role=__ENV.ROLE || 'receiver';
   gaps.add(0); received.add(0);
-  const last={}; const pending={}; let confirmed=0; let sequence=0; let connected=false; let heartbeat=0;
+  const last={}; const pending={}; let confirmed=0; let sequence=0; let connected=false; let heartbeat=0; let closeCode=0;
   const res=ws.connect(`${base}/ws/chat?roomId=${room}&ticket=${encodeURIComponent(ticket.json().data.ticket)}`,{},socket=>{
     socket.on('open',()=>{
       if (__ENV.AUDIT==='1') console.log(JSON.stringify({audit:'open',run:__ENV.RUN_ID || 'ws',receiver:__VU,role,room,at:Date.now()}));
@@ -70,6 +70,7 @@ export default function () {
         last[sample.publisher]=Math.max(previous||0,sample.sequence);
       }
     });
+    socket.on('close',code=>{closeCode=Number(code)||0;});
     socket.setTimeout(()=>socket.close(),Math.max(1000,deadline-Date.now()));
   });
   if (__ENV.AUDIT==='1') console.log(JSON.stringify({audit:'close',run:__ENV.RUN_ID || 'ws',role,receiver:__VU,room,at:Date.now()}));
@@ -80,7 +81,7 @@ export default function () {
   handshakes.add(!!res && res.status===101 && connected);
   if (!res || res.status!==101 || !connected) {
     connectionFailures.add(1,{phase:res?.status===101?'protocol':'upgrade',status:String(res?.status || 0)});
-    console.warn(`websocket rejected status=${res?.status || 0} connected=${connected}`);
+    console.warn(`websocket rejected status=${res?.status || 0} connected=${connected} closeCode=${closeCode}`);
   }
   check(heartbeat,{'heartbeat received':n=>n>0});
   console.log(JSON.stringify({run:__ENV.RUN_ID,receiver:__VU,room,published:sequence,lastSeen:last,heartbeat}));
