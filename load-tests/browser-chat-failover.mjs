@@ -115,6 +115,17 @@ try {
   const after=Object.fromEntries(nodes.map(node=>[node,metrics(node)]));report.after=after;
   if(nodes.filter(node=>after[node].connections===0 && after[node].subscriptions===0).length!==1)
     throw new Error('No-audience node did not unsubscribe');
+  const master=execFileSync('docker',['exec','streamhub-ha-sentinel-1-1','redis-cli','-p','26379','--raw',
+    'SENTINEL','get-master-addr-by-name','streamhub'],{windowsHide:true,encoding:'utf8',timeout:10000}).trim().split(/\r?\n/)[0];
+  const redisNode=[1,2,3].map(i=>`streamhub-ha-redis-${i}-1`).find(node=>
+    execFileSync('docker',['inspect','--format','{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}',node],
+      {windowsHide:true,encoding:'utf8',timeout:10000}).trim()===master);
+  if(!redisNode)throw new Error('Cannot identify rehearsal Redis master');
+  const channel=`${process.env.REALTIME_CHANNEL_PREFIX || 'live:room:events'}:{${room.id}}`;
+  const subscribers=execFileSync('docker',['exec',redisNode,'redis-cli','--raw','PUBSUB','NUMSUB',channel],
+    {windowsHide:true,encoding:'utf8',timeout:10000}).trim().split(/\r?\n/);
+  report.redisChannelSubscribers=Number(subscribers.at(-1));
+  if(report.redisChannelSubscribers!==1)throw new Error('Room channel must have only the viewer node subscribed');
   await page.getByPlaceholder('说点什么',{exact:true}).fill(run+':ui-probe');
   await page.locator('.chat-input').getByRole('button',{name:'发送',exact:true}).click();
   await page.getByText(run+':ui-probe',{exact:true}).waitFor();
