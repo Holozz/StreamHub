@@ -92,3 +92,9 @@ GC 存活对象验证须在负载结束后进行，不能与 SLO 计时混用，
 其他负载结束、资金对账封存且 fixture 仍有效时运行 `node load-tests/redis-active-recovery.mjs`。仅支持本机隔离 HA：同一用户的两个真实 Ticket 连接分布在两个 Live，停当前 Redis 主节点，核验心跳、拒绝新增写入，随后检查新主的两个房间订阅、两个连接 Presence/一个在线用户、历史与跨节点广播，以及默认 3/s、突发 5 的共享用户额度。修改过该额度时须同步调整测试断言。
 
 finally 恢复旧节点并关闭本次连接；通过前还验证旧主成为副本、切换后数据复制、最终退订和 Presence 清理。结果保存在 results/redis-active-recovery.json。它是单次功能和一致性演练，不是正常稳态延迟或恢复时间 p95。
+
+## MySQL 应用级切换
+
+其他负载结束且 fixture 有效时执行 `python load-tests/mysql-business-recovery.py`，需要 pwsh 和 Docker。本机隔离 HA 中，脚本先完成一笔送礼并保存订单、流水、SENT Outbox 与库存事实，再调用 mysql-failover.ps1 停止并恢复当前主节点；期间通过真实网关持续读单。恢复后完成另一笔订单，要求前一快照不变、四条流水业务号唯一、双方余额变化等于订单金额。
+
+结果保存在 results/mysql-business-recovery.json，基础设施输出在 mysql-business-infra.log。API 观察恢复间隔是首次失败请求与后续首次成功请求的开始时刻差；没有失败样本时为 null，不能推导零中断。脚本在故障期间不提交新交易，因此不验证在途事务的提交结果。失败时保留日志，包装层不会强杀负责恢复节点的基础设施子进程。旧凭据过期时先归档旧 fixture，再为本次演练准备新账号；不要覆盖既有容量测试的证据。
