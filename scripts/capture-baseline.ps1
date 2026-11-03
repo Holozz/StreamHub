@@ -15,7 +15,14 @@ $snapshot=@{utc=[DateTime]::UtcNow.ToString('o');commit=(& git -C $root rev-pars
 foreach($id in $ids) {
     $container=(& docker inspect $id | ConvertFrom-Json)[0]
     $safe=@($container.Config.Env | Where-Object {$_ -match '^(JAVA_OPTS|JAVA_OPT_EXT|JVM_XMX|AUTH_DB_POOL_MAX_SIZE|USER_DB_POOL_MAX_SIZE|LIVE_DB_POOL_MAX_SIZE|ROCKETMQ_CONSUME_THREAD_MAX|STREAMHUB_TRAFFIC_MAX_INFLIGHT|STREAMHUB_MAX_SESSIONS|STREAMHUB_SEND_THREADS|STREAMHUB_SEND_NODE_BYTES|CHAT_ROOM_RATE|GATEWAY_IP_RATE)='})
-    $snapshot.containers+=@{name=$container.Name;image=$container.Image;nanoCpus=$container.HostConfig.NanoCpus;memory=$container.HostConfig.Memory;parameters=$safe}
+    $runtimeJarHash=$null
+    if (@($container.Mounts | Where-Object Destination -eq '/app/app.jar').Count -gt 0) {
+        $hashLine=& docker exec $id sha256sum /app/app.jar
+        if ($LASTEXITCODE -ne 0) {throw "Cannot hash mounted runtime artifact: $($container.Name)"}
+        $runtimeJarHash=($hashLine -split '\s+')[0]
+        if ($runtimeJarHash -notmatch '^[a-f0-9]{64}$') {throw 'Invalid runtime JAR hash'}
+    }
+    $snapshot.containers+=@{name=$container.Name;image=$container.Image;runtimeJarSha256=$runtimeJarHash;nanoCpus=$container.HostConfig.NanoCpus;memory=$container.HostConfig.Memory;parameters=$safe}
 }
 foreach($query in @('up','hikaricp_connections_pending','streamhub_realtime_send_bytes','streamhub_mq_consumer_lag','streamhub_mq_outbox_oldest_age_seconds','jvm_memory_used_bytes')) {
     $snapshot.queries[$query]=Invoke-RestMethod "$Prometheus/api/v1/query?query=$([Uri]::EscapeDataString($query))"

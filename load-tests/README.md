@@ -73,3 +73,9 @@ run-capacity.ps1 执行 5 分钟预热、每级 10 分钟、每级约增加 25%�
 GC 存活对象验证须在负载结束后进行，不能与 SLO 计时混用，步骤见 [JVM 诊断](../docs/jvm-memory-diagnostics.md)。慢端 SLOW_MAX_LIFETIME_MS 为可选的客户端主动关闭看门狗；开启时记录它验证的是客户端重连路径，不能把主动关闭算成服务端背压隔离。
 
 库存端到端检查运行 `python load-tests/inventory-burst.py`：仅允许 localhost 隔离 fixture，活动必须未产生订单，参与者数量必须大于库存。并发抢购后核对数据库预占数、成功订单数和唯一买家数，并重放成功订单的同一请求验证幂等。活动会被实际消费，重复测试须重新准备活动。该检查不测秒杀吞吐，也不假定当前活动订单具有钱包扣款语义。
+
+正式交易容量现在要求 orders_failed=0、idempotent_replays=0，防止把最终失败或旧订单返回算作新的承载量。负例已实际用余额不足的隔离账号触发最终 FAILED，门禁应失败。
+
+送礼测试前执行 `python load-tests/check-gift-settlement.py --capture --baseline load-tests/results/trade-before.json`。整个测试期间不要对同一批钱包发起其他交易，也不要更换 fixture。结束后用 manifest 的 UTC run id 验证：`python load-tests/check-gift-settlement.py --baseline load-tests/results/trade-before.json --run 20261103T000000Z`（替换为实际值）。它要求所有订单 SUCCESS，客户端受理数与数据库订单数一致，且每笔恰有两条唯一流水，双方余额变化与金额精确相符。余额快照、原始报告仅保存在被忽略的 results。
+
+挂载 JAR 验证模式下，capture-baseline.ps1 同时记录运行容器内 /app/app.jar 的 SHA-256，不能仅凭旧基础镜像 ID 推断当前业务产物；压力前后应比较这些哈希。

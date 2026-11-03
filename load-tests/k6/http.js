@@ -16,10 +16,11 @@ const rate = Number(__ENV.RATE || 10);
 export const options = {
   summaryTrendStats: ['avg','min','med','max','p(90)','p(95)','p(99)'],
   scenarios: { business: { executor:'constant-arrival-rate', rate, timeUnit:'1s', duration:__ENV.DURATION || '10m', preAllocatedVUs:Number(__ENV.PREALLOCATED_VUS || 50), maxVUs:Number(__ENV.MAX_VUS || 200) } },
-  thresholds: { business_accepted_ratio:[`rate>${__ENV.MIN_ACCEPTED_RATIO || '0.9'}`], unexpected_errors:['rate<0.01'], successful_api_duration:['p(95)<500','p(99)<1000'], order_completion:['p(95)<5000'], orders_unfinished:['count==0'], dropped_iterations:['count==0'] },
+  thresholds: { business_accepted_ratio:[`rate>${__ENV.MIN_ACCEPTED_RATIO || '0.9'}`], unexpected_errors:['rate<0.01'], successful_api_duration:['p(95)<500','p(99)<1000'], order_completion:['p(95)<5000'], orders_unfinished:['count==0'], orders_failed:['count==0'], idempotent_replays:['count==0'], dropped_iterations:['count==0'] },
 };
 export default function () {
   pending.add(0);
+  failed.add(0); replays.add(0);
   const kind = __ENV.KIND || 'seckill';
   const index=exec.scenario.iterationInTest;
   if (kind==='seckill' && index>=tokens.length) exec.test.abort('Seckill requires a fresh participant token for every iteration');
