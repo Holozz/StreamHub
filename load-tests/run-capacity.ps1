@@ -4,7 +4,8 @@ param(
 )
 $ErrorActionPreference='Stop'
 if (!(Get-Command k6 -ErrorAction SilentlyContinue)) { throw 'Install k6 on the independent load generator first.' }
-if (!$env:ACCESS_TOKENS) { throw 'Set ACCESS_TOKENS in the load-generator environment.' }
+if (!$env:ACCESS_TOKENS -and !($Scenario -eq 'http' -and $env:ACCESS_TOKENS_FILE)) { throw 'Set ACCESS_TOKENS, or ACCESS_TOKENS_FILE for HTTP.' }
+if ($env:ACCESS_TOKENS -and $env:ACCESS_TOKENS_FILE) {throw 'Choose one participant credential source.'}
 if ($Scenario -eq 'websocket' -and $Start -eq 10) { $Start=100 }
 $root=(Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $out=Join-Path $root $OutputDirectory
@@ -18,6 +19,10 @@ $steadySeconds=if($Smoke){120}else{1800}
 $run=[DateTime]::UtcNow.ToString('yyyyMMddTHHmmssZ')
 $manifest=@{run=$run;utc=[DateTime]::UtcNow.ToString('o');commit=(& git -C $root rev-parse HEAD);os=[Environment]::OSVersion.VersionString;cpus=[Environment]::ProcessorCount;scenario=$Scenario;smoke=[bool]$Smoke;start=$Start;steps=$Steps;parameters=@{}}
 $manifest.worktreeDirty=[bool](& git -C $root status --porcelain)
+if($env:ACCESS_TOKENS_FILE) {
+    if(!(Test-Path -LiteralPath $env:ACCESS_TOKENS_FILE -PathType Leaf)){throw 'Participant file does not exist'}
+    $manifest.participantDataset=@{file=[IO.Path]::GetFileName($env:ACCESS_TOKENS_FILE);sha256=(Get-FileHash -LiteralPath $env:ACCESS_TOKENS_FILE -Algorithm SHA256).Hash}
+}
 foreach($name in @('BASE_URL','WS_URL','KIND','ROOM_ID','ROOM_IDS','ACTIVITY_ID','CHAT_INTERVAL_MS','ROLE','CLOCK_OFFSET_MS','CLOCK_UNCERTAINTY_MS','SUT_RESOURCES','JAVA_TOOL_OPTIONS','AUTH_DB_POOL_MAX_SIZE','USER_DB_POOL_MAX_SIZE','LIVE_DB_POOL_MAX_SIZE','GATEWAY_IP_RATE','CHAT_ROOM_RATE','STREAMHUB_MAX_SESSIONS','STREAMHUB_SEND_THREADS')) {
     $manifest.parameters[$name]=[Environment]::GetEnvironmentVariable($name)
 }
@@ -26,7 +31,7 @@ function Invoke-Load([int]$Amount,[string]$Phase,[int]$Seconds) {
     $env:K6_ADDRESS='127.0.0.1:0'
     $env:RUN_ID="$run-$Phase-$Amount"
     if ($Scenario -eq 'http' -and ($env:KIND -ne 'gift')) {$env:ACTIVITY_ID=$activities[$script:activityIndex];$script:activityIndex++}
-    if ($Scenario -eq 'http') { $env:RATE="$Amount"; $env:DURATION="$($Seconds)s"; $script='http.js' }
+    if ($Scenario -eq 'http') { $env:RATE="$Amount"; $env:DURATION="$($Seconds)s"; $env:MIN_TOKEN_TTL_SECONDS="$($Seconds+35)"; $script='http.js' }
     else { $env:VUS="$Amount"; $env:HOLD_SECONDS="$Seconds"; $script='websocket.js' }
     $summary=Join-Path $out "$run-$Phase-$Amount-summary.json"
     $log=Join-Path $out "$run-$Phase-$Amount.log"

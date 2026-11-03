@@ -53,7 +53,10 @@ export default function () {
     });
     socket.on('message',raw=>{
       const event=JSON.parse(raw);
-      if (event.type==='CONNECTED') connected=true;
+      if (event.type==='CONNECTED' && !connected) {
+        connected=true;
+        if (__ENV.AUDIT==='1') console.log(JSON.stringify({audit:'ready',run:__ENV.RUN_ID || 'ws',receiver:__VU,role,room,at:Date.now()}));
+      }
       if (event.type==='HEARTBEAT_ACK') heartbeat++;
       if (event.type==='ERROR') chatRejected.add(1,{code:event.code || 'unknown'});
       if (event.type==='CHAT_ACK' && pending[event.clientMessageId]) {

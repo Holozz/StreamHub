@@ -2,6 +2,7 @@ import http from 'k6/http';
 import exec from 'k6/execution';
 import { sleep } from 'k6';
 import { Counter, Rate, Trend } from 'k6/metrics';
+import { SharedArray } from 'k6/data';
 const outcome = new Counter('business_outcomes');
 const acceptedRatio = new Rate('business_accepted_ratio');
 const replays = new Counter('idempotent_replays');
@@ -12,8 +13,28 @@ const pending = new Counter('orders_unfinished');
 const failed = new Counter('orders_failed');
 const ambiguousAccepted = new Counter('orders_ambiguous_accepted');
 const unconfirmed = new Counter('orders_unconfirmed');
-const tokens = (__ENV.ACCESS_TOKENS || '').split(',').filter(Boolean);
-if (!tokens.length) throw new Error('ACCESS_TOKENS is required; use a distinct real account per participant');
+if (__ENV.ACCESS_TOKENS && __ENV.ACCESS_TOKENS_FILE) throw new Error('Choose one credential source');
+const tokens = new SharedArray('http-participant-tokens',()=>{
+  if (!__ENV.ACCESS_TOKENS_FILE) return (__ENV.ACCESS_TOKENS || '').split(',').filter(Boolean);
+  const fixture=JSON.parse(open(__ENV.ACCESS_TOKENS_FILE));
+  const accounts=Array.isArray(fixture)?fixture:fixture.participants;
+  if(!Array.isArray(accounts))throw new Error('Credential dataset must be an array or contain participants');
+  const deadline=Date.now()+Number(__ENV.MIN_TOKEN_TTL_SECONDS || 0)*1000;
+  return accounts.map(account=>{
+    if(typeof account==='string') {
+      if(!account.trim())throw new Error('Empty participant credential');
+      return account;
+    }
+    if(account.expiresAt) {
+      const expires=Date.parse(account.expiresAt);
+      if(!Number.isFinite(expires))throw new Error('Invalid credential expiry metadata');
+      if(expires<deadline)throw new Error('Participant credentials expire before this phase can finish');
+    }
+    if(typeof account.accessToken!=='string' || !account.accessToken)throw new Error('Invalid participant record');
+    return account.accessToken;
+  });
+});
+if (!tokens.length) throw new Error('A real participant credential dataset is required');
 const rate = Number(__ENV.RATE || 10);
 export const options = {
   summaryTrendStats: ['avg','min','med','max','p(90)','p(95)','p(99)'],

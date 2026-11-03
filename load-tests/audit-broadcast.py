@@ -4,9 +4,15 @@ Run with synchronized clocks; timestamps select only receiver's connected interv
 """
 import json
 import sys
+import argparse
+
+parser=argparse.ArgumentParser()
+parser.add_argument('--legacy-open-intervals',action='store_true',help='Reproduce historical TCP-open audits; not business-ready intervals')
+parser.add_argument('logs',nargs='+')
+args=parser.parse_args()
 
 events = []
-for path in sys.argv[1:]:
+for path in args.logs:
     for line in open(path, encoding='utf-8'):
         # k6 console-output plain JSON messages, or a raw JSON line extracted from its JSON logging.
         start, end = line.find('{'), line.rfind('}')
@@ -25,9 +31,12 @@ for e in events:
     if e['audit'] == 'accepted' and e['role'] == 'publisher':
         accepted[(e['run'], e['room'], e['id'])] = e
 missing = 0
-receivers = [e for e in events if e['audit'] == 'open' and e['role'] == 'receiver']
+boundary='open' if args.legacy_open_intervals else 'ready'
+if args.legacy_open_intervals:
+    print('Legacy mode: TCP-open timestamps include time before application admission.',file=sys.stderr)
+receivers = [e for e in events if e['audit'] == boundary and e['role'] == 'receiver']
 if not receivers or not accepted:
-    raise SystemExit('Audit invalid: no receiver intervals or no publisher-confirmed accepted messages')
+    raise SystemExit('Audit invalid: no business-ready receiver intervals or no publisher-confirmed accepted messages')
 for opened in receivers:
     interval = [e for e in events if e.get('run') == opened['run'] and e.get('receiver') == opened['receiver']
                 and e.get('role') == 'receiver' and e.get('room') == opened['room'] and e['at'] >= opened['at']]

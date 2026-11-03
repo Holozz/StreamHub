@@ -98,3 +98,17 @@ finally 恢复旧节点并关闭本次连接；通过前还验证旧主成为副
 其他负载结束且 fixture 有效时执行 `python load-tests/mysql-business-recovery.py`，需要 pwsh 和 Docker。本机隔离 HA 中，脚本先完成一笔送礼并保存订单、流水、SENT Outbox 与库存事实，再调用 mysql-failover.ps1 停止并恢复当前主节点；期间通过真实网关持续读单。恢复后完成另一笔订单，要求前一快照不变、四条流水业务号唯一、双方余额变化等于订单金额。
 
 结果保存在 results/mysql-business-recovery.json，基础设施输出在 mysql-business-infra.log。API 观察恢复间隔是首次失败请求与后续首次成功请求的开始时刻差；没有失败样本时为 null，不能推导零中断。脚本在故障期间不提交新交易，因此不验证在途事务的提交结果。失败时保留日志，包装层不会强杀负责恢复节点的基础设施子进程。旧凭据过期时先归档旧 fixture，再为本次演练准备新账号；不要覆盖既有容量测试的证据。
+
+## 业务就绪区间与历史审计
+
+新的广播审计从客户端收到 CONNECTED 后的 `ready` 标记开始，TCP `open` 仅记录传输连接。默认缺少 ready 时拒绝审计；`--legacy-open-intervals` 仅用于重现旧日志，会明确警告其包含业务加入前时间。注册后的真实缺失、缺少关闭标记仍失败，回归命令为 `python -m unittest discover -s load-tests -p test_audit_broadcast.py -v`。
+
+`python load-tests/realtime-admission-snapshot.py --output load-tests/results/<new-name>.json` 保存两个 Live 的固定拒绝原因、注册计数、当前连接数、启动时间及 JAR 哈希，不输出身份或 Token。无论压测成功还是失败都应保存前后快照；registered 不表示客户端已收到 CONNECTED。
+
+## 大账号集与准备恢复
+
+HTTP 可用 ACCESS_TOKENS_FILE 指向忽略目录内的 fixture JSON（participants 数组）或 Token 数组；与 ACCESS_TOKENS 互斥。SharedArray 避免每个 VU 复制整个账号集，也避免 Windows 单个环境变量长度限制。manifest 仅记录数据集文件名和 SHA-256，不记录凭据。每阶段会检查已知过期时间能否覆盖该阶段及退出宽限期。
+
+prepare-fixtures.py 新增 --stock、--activities、--fund-amount、--account-delay-ms。秒杀演示不扣钱包，纯秒杀数据可使用 --fund-amount 0；送礼仍需充值。超过 100 个账号自动保存私有 checkpoint，也可指定 --checkpoint；异常退出保存进度，使用相同参数加 --resume 接续。检查点包含本轮随机密码与访问凭据，只能保存在被忽略的 results；完成的 fixture 不会因 --resume 自动刷新过期 Token。
+
+正式 5/7/9 阶梯和最高档 30 分钟确认，按阶段使用不同活动，可复用同一批真实用户；9/s 稳态需至少 16201 个参与者，准备 16220 留少量边界余量。首次运行示例：`python load-tests/prepare-fixtures.py --users 16220 --activities 6 --stock 16220 --fund-amount 0 --output load-tests/results/seckill-fixture.json`。准备完成后，压力期间停止数据准备和其他干扰任务，单独冻结基线再开始测试。
