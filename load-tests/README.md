@@ -86,4 +86,3 @@ GC 存活对象验证须在负载结束后进行，不能与 SLO 计时混用，
 本地排空 Outbox 后，可执行 `python load-tests/check-ambiguous-gift.py`。它仅支持 localhost 隔离 HA，临时持有 8 秒索引锁，不修改业务行；使用真实已充值账号，验证 503 后的订单及双方账务，并断言容量门禁仍然失败。不要与压测或其他使用同一钱包的验证同时执行。
 
 `check-gift-settlement.py --audit-aborted-run` 仅用于人工中止后的资金核验，允许客户端汇总不完整，并明确输出 capacityApproved=false、passed=false。普通模式还要求 HTTP 确认数加找回数等于数据库成功数；通过只代表账务核验，容量仍需结合有效稳态、SLO 与资源趋势人工审阅，脚本不会自动批准容量。
-
