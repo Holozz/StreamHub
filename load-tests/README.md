@@ -120,4 +120,6 @@ prepare-fixtures.py 新增 --stock、--activities、--fund-amount、--account-de
 
 `python load-tests/run-mixed.py --gift-fixture <ignored-gift.json> --seckill-fixture <ignored-seckill.json> --activity <warm-id> <steady-id> --resources "<实例数、JVM、池、限流和机器资源>"` 同时运行两个 HTTP 到达率进程、弹幕发布与接收进程及暂停 TCP 读取的慢客户端。默认每种交易 5 次/秒、80 正常接收端、10 发布端、10 慢客户端；可用 `--smoke` 跑 30 秒预热和 60 秒确认。两个活动必须未使用且属于同一秒杀数据集，送礼 fixture 必须使用同一个房间和对应主播，送礼账号预充值并与其他写入隔离。
 
+本机可使用 `prepare-mixed-fixtures.py --funded-fixture <funded.json> --seckill-fixture <bulk.json> --gift-output <mixed-gift.json> --seckill-output <mixed-buy.json> --stock 9200 --activities 4` 在秒杀房间新建两组活动，供短验证和正式验收分别使用。输出和输入均在忽略目录；复用已充值账号，禁止让主播或秒杀用户同时作为送礼账户。失败时保留已创建活动 ID，修复后使用新的输出路径。
+
 正式运行核对实际 HTTP 调度与全部正常连接的 CONNECTED 区间重叠至少 5/30 分钟。正常连接同时模拟每 30～40 秒从最近 100 条重叠拉取历史，独立校验历史接口和心跳；k6 在该连接事件循环内执行查询，查询等待也会体现在本次广播延迟中。慢客户端必须全部完成升级，允许被服务器关闭并重连；其数量单独报告。所有子进程均须正常结束，且独立广播审计不得有应送达缺失。UTC run ID 打印后写入忽略目录，含 fixture 哈希和各阶段结果，不输出令牌。脚本只核验负载和广播；运行前用 `check-gift-settlement.py --fixture ... --baseline ... --capture` 保存钱包基线，运行后用同一 fixture 对账，`--run <UTC>-mixed-gift`；秒杀使用 `check-seckill-settlement.py --run <UTC>-mixed-seckill`，并把资源与积压证据单独纳入报告。

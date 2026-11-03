@@ -32,3 +32,7 @@
 受控用户服务中断最初确认服务端记录 user_unavailable，但真实客户端收到 1002。[Spring Cloud Gateway 4.2.4 源码](https://raw.githubusercontent.com/spring-cloud/spring-cloud-gateway/v4.2.4/spring-cloud-gateway-server/src/main/java/org/springframework/cloud/gateway/filter/WebsocketRoutingFilter.java) 显示 WebsocketRoutingFilter 将 1013 映射为协议错误 1002。改为可透传的应用关闭码 4001，完整 Java 57 项及真实集成 13 项重新通过；admission-user-b0466bfe 在真实网关上两次均收到 4001，user_unavailable 增量为 2，User 恢复后首次业务握手成功。恢复约 44509ms 包含容器启动及健康检查等待，单次观察，不当作生产 p95。该控制例确认并修复了协议兼容性；不能把它倒推为历史 15 次失败的已证实原因。
 
 秒杀对账工具用 goal-file-20261103T183054Z 两笔真实订单验证：4 个 Outbox 事件均 SENT，数据库预占 2，Redis 剩余 8、买家 2。当前目标继续进行正式阶梯数据准备、完整混合流量及可执行部署手册。长准备数据写在忽略目录，不影响 11 月 3 日证据。
+
+- 混合负载脚本已支持两种交易、独立发布/接收、慢 TCP 连接及浏览器式历史读取；以实际业务就绪区间交集验收，回放旧广播证据逐条相同，7 项 Python 测试通过。真实混合验收尚未执行。
+- 正式秒杀正在经真实注册接口准备 16,220 位隔离参与者，另有房主。准备完成后本机 runner 先检查余量、监控、服务拓扑，再开始阶梯。脚本或前置门禁失败会保存状态，不能视为容量通过。
+- [生产切换手册](production-cutover.md) 已交付。宿主机故障、真实旧版本滚动回退及异机容量依然需要独立证据。
