@@ -136,4 +136,25 @@ describe('GiftPanel uncertain order recovery', () => {
     expect(message.error).toHaveBeenCalledWith('limited')
     wrapper.unmount()
   })
+
+  it('preserves an accepted order identity after polling expires and a later retry is rejected', async () => {
+    const { wrapper } = mount()
+    await flushPromises()
+    await wrapper.get('.gift-option').trigger('click')
+    const state = wrapper.vm as unknown as State
+    mocks.send.mockImplementationOnce(async (_room: number, body: { clientOrderNo: string }) => ({ orderNo: body.clientOrderNo, status: 'PENDING' }))
+    mocks.order.mockImplementation(async (id: string) => ({ orderNo: id, status: 'PENDING' }))
+    const first = state.send()
+    await vi.advanceTimersByTimeAsync(6400)
+    await first
+    const id = state.pendingGift!.clientOrderNo
+    mocks.order.mockRejectedValueOnce(new ApiError('not found', 'HTTP-404', 404))
+    mocks.send.mockRejectedValueOnce(new ApiError('limited', 'RATE_LIMITED', 429))
+    const retry = state.send()
+    await vi.advanceTimersByTimeAsync(6400)
+    await retry
+    expect(state.pendingGift!.clientOrderNo).toBe(id)
+    expect(mocks.send.mock.calls[1][1].clientOrderNo).toBe(id)
+    wrapper.unmount()
+  })
 })

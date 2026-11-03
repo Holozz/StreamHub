@@ -28,6 +28,11 @@ public class RoomSubscriptions {
     public String channel(long room) { return prefix + ":{" + room + "}"; }
     public synchronized void retain(long room) {
         Ref ref = rooms.get(room);
+        // A room can remain registered while its Redis connection is recovering.
+        // Ref-counting that room must not admit a new socket before subscriptions recover.
+        if ((ref != null || "legacy".equals(mode)) && !container.isListening()) {
+            throw new IllegalStateException("Redis subscription unavailable");
+        }
         if (ref == null) {
             if (!"legacy".equals(mode)) {
                 // Container waits for subscription registration and re-registers after reconnect.

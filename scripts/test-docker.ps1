@@ -17,7 +17,7 @@ try {
     & mvn @arguments
     if($LASTEXITCODE){throw "Maven failed: $LASTEXITCODE"}
     $executed=0
-    foreach($name in @('InventoryConsistencyIntegrationTest','OnlinePresenceServiceRedisIntegrationTest','TrafficGuardRedisIntegrationTest')){
+    foreach($name in @('InventoryConsistencyIntegrationTest','OnlinePresenceServiceRedisIntegrationTest','TrafficGuardRedisIntegrationTest','ChannelMigrationRedisIntegrationTest','OutboxRecoveryIntegrationTest')){
         $file=Join-Path $root "live-service/target/surefire-reports/TEST-com.streamhub.live.$name.xml"
         if(!(Test-Path $file) -or (Get-Item $file).LastWriteTimeUtc -lt $started){throw "Missing fresh integration report: $name"}
         [xml]$report=Get-Content $file -Raw

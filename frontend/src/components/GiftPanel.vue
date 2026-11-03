@@ -81,6 +81,8 @@ async function send() {
         order = await giftApi.send(pending.roomId, {
           giftCode: pending.giftCode, quantity: pending.quantity, clientOrderNo: pending.clientOrderNo,
         })
+        // Acceptance commits us to this identity until a terminal result is known.
+        pending.uncertain = true
       } catch (err) {
         if (!current()) return
         // A definitive first rejection cannot have committed. An earlier uncertain
