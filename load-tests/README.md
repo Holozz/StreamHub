@@ -79,3 +79,11 @@ GC 存活对象验证须在负载结束后进行，不能与 SLO 计时混用，
 送礼测试前执行 `python load-tests/check-gift-settlement.py --capture --baseline load-tests/results/trade-before.json`。整个测试期间不要对同一批钱包发起其他交易，也不要更换 fixture。结束后用 manifest 的 UTC run id 验证：`python load-tests/check-gift-settlement.py --baseline load-tests/results/trade-before.json --run 20261103T000000Z`（替换为实际值）。它要求所有订单 SUCCESS，客户端受理数与数据库订单数一致，且每笔恰有两条唯一流水，双方余额变化与金额精确相符。余额快照、原始报告仅保存在被忽略的 results。
 
 挂载 JAR 验证模式下，capture-baseline.ps1 同时记录运行容器内 /app/app.jar 的 SHA-256，不能仅凭旧基础镜像 ID 推断当前业务产物；压力前后应比较这些哈希。
+# 不确定交易结果核验
+
+`k6/http.js` 会在 POST 超时、5xx 或成功响应格式异常后，按原 clientOrderNo 查询终态，整个请求和查询共用 30 秒预算。`orders_ambiguous_accepted` 记录找回的后台订单，`orders_unconfirmed` 必须为零；HTTP 错误仍计入 unexpected_errors，不能以最终 SUCCESS 抵消。
+
+本地排空 Outbox 后，可执行 `python load-tests/check-ambiguous-gift.py`。它仅支持 localhost 隔离 HA，临时持有 8 秒索引锁，不修改业务行；使用真实已充值账号，验证 503 后的订单及双方账务，并断言容量门禁仍然失败。不要与压测或其他使用同一钱包的验证同时执行。
+
+`check-gift-settlement.py --audit-aborted-run` 仅用于人工中止后的资金核验，允许客户端汇总不完整，并明确输出 capacityApproved=false、passed=false。普通模式还要求 HTTP 确认数加找回数等于数据库成功数；通过只代表账务核验，容量仍需结合有效稳态、SLO 与资源趋势人工审阅，脚本不会自动批准容量。
+

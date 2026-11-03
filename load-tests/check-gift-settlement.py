@@ -12,6 +12,7 @@ parser = argparse.ArgumentParser()
 parser.add_argument('--baseline', required=True)
 parser.add_argument('--capture', action='store_true')
 parser.add_argument('--run')
+parser.add_argument('--audit-aborted-run', action='store_true')
 args = parser.parse_args()
 root = Path(__file__).resolve().parent.parent
 baseline_path = Path(args.baseline).resolve()
@@ -62,7 +63,8 @@ else:
         raise RuntimeError('Not all orders reached SUCCESS: ' + str(statuses))
     summaries = sorted((root / 'load-tests/results').glob(args.run + '-*-summary.json'))
     accepted = sum(json.loads(p.read_text())['metrics']['business_accepted_ratio']['passes'] for p in summaries)
-    if not summaries or accepted != successful:
+    recovered = sum(json.loads(p.read_text())['metrics'].get('orders_ambiguous_accepted', {}).get('count', 0) for p in summaries)
+    if (not summaries or accepted + recovered != successful) and not args.audit_aborted_run:
         raise RuntimeError('Accepted client orders and database terminal orders disagree')
     amount = int(sql(f'SELECT SUM(total_amount) FROM gift_order g WHERE {scope};'))
     ledger_count, debit, credit, unique = map(int, sql(f'''SELECT COUNT(*),
@@ -73,8 +75,10 @@ else:
     anchor_credit = balances[str(fixture['anchor']['userId'])] - baseline['balances'][str(fixture['anchor']['userId'])]
     if not ledger_count == unique == 2 * successful or not debit == credit == sender_debit == anchor_credit == amount:
         raise RuntimeError('Wallet deltas or ledger effects do not reconcile exactly')
-    report = {'run': args.run, 'accepted': accepted, 'statuses': statuses,
+    report = {'run': args.run, 'clientConfirmedInSummaries': accepted, 'recoveredServerAccepted': recovered, 'statuses': statuses,
         'ledgerEntries': ledger_count, 'uniqueLedgerBizNos': unique, 'amount': amount,
-        'senderDebit': sender_debit, 'anchorCredit': anchor_credit, 'passed': True}
-    (root / 'load-tests/results' / (args.run + '-settlement.json')).write_text(json.dumps(report, indent=2), encoding='utf-8')
+        'senderDebit': sender_debit, 'anchorCredit': anchor_credit, 'accountingReconciled': True,
+        'capacityApproved': False, 'capacityReviewRequired': True, 'passed': not args.audit_aborted_run}
+    suffix = '-aborted-settlement.json' if args.audit_aborted_run else '-settlement.json'
+    (root / 'load-tests/results' / (args.run + suffix)).write_text(json.dumps(report, indent=2), encoding='utf-8')
     print(json.dumps(report))
