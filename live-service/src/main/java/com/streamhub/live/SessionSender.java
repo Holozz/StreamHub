@@ -54,6 +54,9 @@ public class SessionSender {
         if (out != null) out.dispose(true);
         else closeTransport(session);
     }
+    public void closeBeforeRegistration(WebSocketSession session, CloseStatus status) {
+        closeTransport(session, status);
+    }
     public void send(WebSocketSession session, String body) {
         Outbound out = connections.get(session.getId());
         if (out != null) out.offer(new TextMessage(body));
@@ -65,7 +68,10 @@ public class SessionSender {
         }
     }
     private void closeTransport(WebSocketSession session) {
-        try { closers.execute(() -> { try { session.close(CloseStatus.SERVICE_OVERLOAD); } catch (Exception ignored) { } }); }
+        closeTransport(session, CloseStatus.SERVICE_OVERLOAD);
+    }
+    private void closeTransport(WebSocketSession session, CloseStatus status) {
+        try { closers.execute(() -> { try { session.close(status); } catch (Exception ignored) { } }); }
         catch (RejectedExecutionException ex) { metrics.counter("streamhub.realtime.close.rejected").increment(); }
     }
     private final class Outbound {

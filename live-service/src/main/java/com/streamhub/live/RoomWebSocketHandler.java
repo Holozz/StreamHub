@@ -62,10 +62,31 @@ public class RoomWebSocketHandler extends TextWebSocketHandler {
         Map<String, String> query = queryParameters(session);
         Long roomId = parsePositiveLong(query.get("roomId"));
         Long userId = parsePositiveLong(query.get("userId"));
-        UserProfileSnapshot profile = userId == null ? null : activeUserProfile(userId);
-        if (roomId == null || userId == null || liveRoomRepository.findCachedById(roomId).isEmpty() || profile == null) {
-            session.close(CloseStatus.POLICY_VIOLATION);
+        if (roomId == null || userId == null) {
+            reject(session, RealtimeAdmissionMetrics.Reason.INVALID_REQUEST, false);
             return;
+        }
+        try {
+            if (liveRoomRepository.findCachedById(roomId).isEmpty()) {
+                reject(session, RealtimeAdmissionMetrics.Reason.ROOM_MISSING, false); return;
+            }
+        } catch (RuntimeException unavailable) {
+            reject(session, RealtimeAdmissionMetrics.Reason.ROOM_UNAVAILABLE, true); return;
+        }
+        try {
+            var response = userServiceClient.getProfile(userId);
+            if (response == null || !response.success() || response.data() == null) {
+                reject(session, RealtimeAdmissionMetrics.Reason.USER_UNAVAILABLE, true); return;
+            }
+            if (!"ACTIVE".equals(response.data().status())) {
+                reject(session, RealtimeAdmissionMetrics.Reason.USER_INACTIVE, false); return;
+            }
+        } catch (feign.FeignException unavailable) {
+            boolean missing = unavailable.status() == 404;
+            reject(session, missing ? RealtimeAdmissionMetrics.Reason.USER_INACTIVE : RealtimeAdmissionMetrics.Reason.USER_UNAVAILABLE, !missing);
+            return;
+        } catch (RuntimeException unavailable) {
+            reject(session, RealtimeAdmissionMetrics.Reason.USER_UNAVAILABLE, true); return;
         }
 
         session.getAttributes().put("roomId", roomId);
@@ -79,6 +100,11 @@ public class RoomWebSocketHandler extends TextWebSocketHandler {
                 "roomId", roomId,
                 "userId", userId,
                 "serverTime", Instant.now()));
+    }
+
+    private void reject(WebSocketSession session, RealtimeAdmissionMetrics.Reason reason, boolean unavailable) {
+        roomSessionRegistry.rejectAdmission(session, reason,
+                unavailable ? CloseStatus.SERVICE_OVERLOAD : CloseStatus.POLICY_VIOLATION);
     }
 
     @Override
