@@ -114,11 +114,26 @@ public class MqOutboxRepository {
     }
 
     public int recoverStaleSending(Instant updatedBefore) {
-        return jdbcTemplate.update(
-                "UPDATE mq_outbox SET status = 'PENDING', next_attempt_at = CURRENT_TIMESTAMP(3), "
-                        + "last_error = 'Recovered stale SENDING event' "
-                        + "WHERE status = 'SENDING' AND updated_at < ?",
-                Timestamp.from(updatedBefore));
+        return recoverStaleSending(updatedBefore, 100);
+    }
+
+    public int recoverStaleSending(Instant updatedBefore, int limit) {
+        var cutoff = Timestamp.from(updatedBefore);
+        // Snapshot candidates without range locks. A range UPDATE can lock the
+        // dispatch index before the primary row, reversing claim/markSent order.
+        var candidates = jdbcTemplate.queryForList(
+                "SELECT id FROM mq_outbox WHERE status = 'SENDING' AND updated_at < ? "
+                        + "ORDER BY updated_at, id LIMIT ?", Long.class, cutoff,
+                Math.max(1, Math.min(1000, limit)));
+        int recovered = 0;
+        for (Long id : candidates) {
+            // The producer may complete or renew between snapshot and update.
+            recovered += jdbcTemplate.update(
+                    "UPDATE mq_outbox SET status = 'PENDING', next_attempt_at = CURRENT_TIMESTAMP(3), "
+                            + "last_error = 'Recovered stale SENDING event' "
+                            + "WHERE id = ? AND status = 'SENDING' AND updated_at < ?", id, cutoff);
+        }
+        return recovered;
     }
 
     public long countPending() {

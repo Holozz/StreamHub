@@ -42,7 +42,7 @@ public class MqOutboxDispatcher {
         if (!properties.isOutboxEnabled()) {
             return;
         }
-        outboxRepository.recoverStaleSending(Instant.now().minusSeconds(300));
+        outboxRepository.recoverStaleSending(Instant.now().minusSeconds(300), properties.getOutboxBatchSize());
         int maxAttempts = Math.max(1, properties.getOutboxMaxAttempts());
         for (MqOutboxRepository.OutboxMessage outbox :
                 outboxRepository.findDispatchable(maxAttempts, properties.getOutboxBatchSize())) {
