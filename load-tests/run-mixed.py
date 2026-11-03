@@ -81,7 +81,9 @@ def main():
     receivers = args.connections - slow - pubs
     if len(gift['participants']) < pubs:
         parser.error('Need one funded credential per publisher')
-    ramp = max((receivers+5)//6, pubs) + 2
+    # These workers share an IP and therefore the gateway's Ticket budget.
+    receiver_rate, publisher_rate, slow_rate = 2, 0.5, 0.5
+    ramp = max((receivers+1)//2, 2*pubs, 2*slow) + 2
     hold = 60 if args.smoke else 1800
     # Start HTTP first; its margin covers launch skew and the WS ramp.
     def timings(seconds):
@@ -94,6 +96,7 @@ def main():
                 'worktreeDirty':bool(subprocess.check_output(['git','status','--porcelain'], cwd=HERE)),
                 'fixtures':{'gift':gift_hash,'seckill':buy_hash}, 'activities':args.activity,
                 'rates':{'gift':args.gift_rate,'seckill':args.seckill_rate},
+                'connectRates':{'receivers':receiver_rate,'publishers':publisher_rate,'slow':slow_rate},
                 'connections':{'receivers':receivers,'publishers':pubs,'slow':slow},
                 'phases':{}, 'loadChecksPassed':False, 'capacityApproved':False}
     path = RESULTS / f'{run}-mixed-manifest.json'
@@ -152,10 +155,11 @@ def main():
             socket_env = {'ACCESS_TOKENS':token_csv,'HOLD_SECONDS':str(ws_hold),
                 'RAMP_SECONDS':str(ramp),'STAGE_SECONDS':str(stage),'AUDIT':'1','RUN_ID':ws_run,
                 'CHAT_INTERVAL_MS':'1000','HISTORY_SYNC':'1'}
-            for role, count, rate in [('receiver',receivers,6),('publisher',pubs,1)]:
+            for role, count, rate in [('receiver',receivers,receiver_rate),('publisher',pubs,publisher_rate)]:
                 start(role,'websocket.js',socket_env | {'ROLE':role,'VUS':str(count),'CONNECT_RATE':str(rate)},
                       RESULTS/f'{ws_run}-{role}-summary.json')
-            start('slow','slow-clients.mjs',socket_env | {'SLOW_CONNECTIONS':str(slow)})
+            start('slow','slow-clients.mjs',socket_env | {'SLOW_CONNECTIONS':str(slow),
+                  'SLOW_CONNECT_INTERVAL_MS':str(int(1000/slow_rate))})
             deadline = time.monotonic()+max(stage,http_seconds)+60
             while any(child.poll() is None for child in children.values()):
                 if time.monotonic() > deadline:

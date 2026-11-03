@@ -42,5 +42,6 @@ async function connect(index) {
     socket.on('close',()=>{counters.closed++;clearInterval(heartbeat);clearTimeout(stable);clearTimeout(lifetime);sockets.delete(socket);retry(index);});
   } catch (error) { console.error(error.message);retry(index); }
 }
-for(let i=0;i<count;i++)setTimeout(()=>connect(i),i*1000);
+const connectInterval=Number(process.env.SLOW_CONNECT_INTERVAL_MS || 1000);
+for(let i=0;i<count;i++)setTimeout(()=>connect(i),i*connectInterval);
 setTimeout(()=>{finished=true;for(const socket of sockets)socket.terminate();console.error(JSON.stringify({slowClientSummary:true,distinctOpened:openedIndices.size,...counters}));},Number(process.env.STAGE_SECONDS || process.env.HOLD_SECONDS || 1800)*1000);
