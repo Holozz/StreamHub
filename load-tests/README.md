@@ -116,3 +116,8 @@ prepare-fixtures.py 新增 --stock、--activities、--fund-amount、--account-de
 结束后用 `python load-tests/check-seckill-settlement.py --fixture load-tests/results/<fixture>.json --run <exact-run-prefix>` 核对客户端确认/找回数、数据库 SUCCESS、每笔两个 SENT Outbox 事件、预占数、Redis 剩余库存和买家数。可重复指定 --summary 供手工单阶段探针使用。它不计算秒杀钱包扣款（现有演示不扣款），也不自动批准容量。
 
 `node load-tests/admission-user-outage.mjs` 用真实 Ticket 进行依赖关闭码负例：仅停止隔离本机 User 服务，要求两次业务握手都未注册、客户端收到 4001、user_unavailable 增量为 2；finally 恢复 User 并确认业务握手恢复。不要与正常负载混跑，结果写入 results/admission-user-outage.json，失败也保留。
+# 同房间混合负载
+
+`python load-tests/run-mixed.py --gift-fixture <ignored-gift.json> --seckill-fixture <ignored-seckill.json> --activity <warm-id> <steady-id> --resources "<实例数、JVM、池、限流和机器资源>"` 同时运行两个 HTTP 到达率进程、弹幕发布与接收进程及暂停 TCP 读取的慢客户端。默认每种交易 5 次/秒、80 正常接收端、10 发布端、10 慢客户端；可用 `--smoke` 跑 30 秒预热和 60 秒确认。两个活动必须未使用且属于同一秒杀数据集，送礼 fixture 必须使用同一个房间和对应主播，送礼账号预充值并与其他写入隔离。
+
+正式运行核对实际 HTTP 调度与全部正常连接的 CONNECTED 区间重叠至少 5/30 分钟。慢客户端必须全部完成升级，允许被服务器关闭并重连；其数量单独报告。所有子进程均须正常结束，且独立广播审计不得有应送达缺失。UTC run ID 打印后写入忽略目录，含 fixture 哈希和各阶段结果，不输出令牌。脚本只核验负载和广播；运行前用 `check-gift-settlement.py --fixture ... --baseline ... --capture` 保存钱包基线，运行后用同一 fixture 对账，`--run <UTC>-mixed-gift`；秒杀使用 `check-seckill-settlement.py --run <UTC>-mixed-seckill`，并把资源与积压证据单独纳入报告。

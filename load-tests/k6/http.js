@@ -47,6 +47,10 @@ export default function () {
   ambiguousAccepted.add(0); unconfirmed.add(0);
   const kind = __ENV.KIND || 'seckill';
   const index=exec.scenario.iterationInTest;
+  if (__ENV.MIXED_AUDIT==='1' && index===0) console.log(JSON.stringify({
+    audit:'http_window', run:__ENV.RUN_ID, start:exec.scenario.startTime,
+    end:exec.scenario.startTime+Number(__ENV.MIXED_SECONDS)*1000,
+  }));
   if (kind==='seckill' && index>=tokens.length) exec.test.abort('Seckill requires a fresh participant token for every iteration');
   const token = tokens[index%tokens.length];
   const headers = {Authorization:`Bearer ${token}`, 'Content-Type':'application/json'};

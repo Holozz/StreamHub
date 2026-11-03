@@ -10,6 +10,7 @@ import urllib.request
 
 parser = argparse.ArgumentParser()
 parser.add_argument('--baseline', required=True)
+parser.add_argument('--fixture', default='load-tests/results/fixture.json')
 parser.add_argument('--capture', action='store_true')
 parser.add_argument('--run')
 parser.add_argument('--audit-aborted-run', action='store_true')
@@ -18,7 +19,10 @@ root = Path(__file__).resolve().parent.parent
 baseline_path = Path(args.baseline).resolve()
 if not baseline_path.is_relative_to((root / 'load-tests/results').resolve()):
     raise SystemExit('Baseline must stay inside ignored results')
-fixture = json.loads((root / 'load-tests/results/fixture.json').read_text())
+fixture_path = Path(args.fixture).resolve()
+if not fixture_path.is_relative_to((root / 'load-tests/results').resolve()):
+    raise SystemExit('Fixture must stay inside ignored results')
+fixture = json.loads(fixture_path.read_text(encoding='utf-8-sig'))
 if urllib.parse.urlparse(fixture['baseUrl']).hostname not in ('localhost', '127.0.0.1'):
     raise SystemExit('Only local isolated fixtures are permitted')
 
@@ -49,7 +53,7 @@ if args.capture:
         'fixtureRun': fixture['run'], 'roomId': fixture['roomId'], 'balances': balances}, indent=2), encoding='utf-8')
     print(json.dumps({'baselineCaptured': len(balances)}))
 else:
-    if not args.run or not re.fullmatch(r'\d{8}T\d{6}Z', args.run):
+    if not args.run or not re.fullmatch(r'\d{8}T\d{6}Z(?:-mixed-gift)?', args.run):
         raise SystemExit('Specify the exact UTC run id from the manifest')
     baseline = json.loads(baseline_path.read_text())
     if baseline['fixtureRun'] != fixture['run'] or baseline['roomId'] != fixture['roomId']:

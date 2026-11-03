@@ -9,6 +9,7 @@ const base=process.env.BASE_URL || 'http://localhost:8089';
 const count=Number(process.env.SLOW_CONNECTIONS || 10);
 const rooms=(process.env.ROOM_IDS || process.env.ROOM_ID || '1').split(',');
 const attempts=new Map();
+const openedIndices=new Set();
 const counters={attempts:0,opened:0,closed:0,retries:0,forcedCloses:0};
 const sockets=new Set(); let finished=false;
 function retry(index) {
@@ -29,6 +30,7 @@ async function connect(index) {
     sockets.add(socket); let heartbeat,stable,lifetime;
     socket.on('open',()=>{
       counters.opened++;
+      openedIndices.add(index);
       socket._socket.pause();
       stable=setTimeout(()=>attempts.delete(index),30000);
       // Optional client watchdog: exercise reconnect even when paused reads hide CLOSE.
@@ -41,4 +43,4 @@ async function connect(index) {
   } catch (error) { console.error(error.message);retry(index); }
 }
 for(let i=0;i<count;i++)setTimeout(()=>connect(i),i*1000);
-setTimeout(()=>{finished=true;for(const socket of sockets)socket.terminate();console.error(JSON.stringify({slowClientSummary:true,...counters}));},Number(process.env.STAGE_SECONDS || process.env.HOLD_SECONDS || 1800)*1000);
+setTimeout(()=>{finished=true;for(const socket of sockets)socket.terminate();console.error(JSON.stringify({slowClientSummary:true,distinctOpened:openedIndices.size,...counters}));},Number(process.env.STAGE_SECONDS || process.env.HOLD_SECONDS || 1800)*1000);
