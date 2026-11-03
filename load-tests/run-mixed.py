@@ -151,7 +151,7 @@ def main():
                     time.sleep(.2)
             socket_env = {'ACCESS_TOKENS':token_csv,'HOLD_SECONDS':str(ws_hold),
                 'RAMP_SECONDS':str(ramp),'STAGE_SECONDS':str(stage),'AUDIT':'1','RUN_ID':ws_run,
-                'CHAT_INTERVAL_MS':'1000'}
+                'CHAT_INTERVAL_MS':'1000','HISTORY_SYNC':'1'}
             for role, count, rate in [('receiver',receivers,6),('publisher',pubs,1)]:
                 start(role,'websocket.js',socket_env | {'ROLE':role,'VUS':str(count),'CONNECT_RATE':str(rate)},
                       RESULTS/f'{ws_run}-{role}-summary.json')
@@ -193,7 +193,7 @@ def main():
         print('Mixed workload checks passed; settlement and resource evidence are separate.', flush=True)
     except (ValueError, OSError, subprocess.SubprocessError) as error:
         manifest['error'] = str(error)
-        raise SystemExit(str(error)) from None
+        raise SystemExit(f'Mixed workload checks failed: {error}') from None
     finally:
         save()
 

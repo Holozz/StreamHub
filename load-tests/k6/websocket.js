@@ -10,6 +10,9 @@ const chatAcceptance = new Rate('chat_acceptance');
 const chatRejected = new Counter('chat_rejected');
 const handshakes = new Rate('handshake_success');
 const connectionFailures = new Counter('connection_failures');
+const historySuccess = new Rate('history_sync_success');
+const historyReads = new Counter('history_sync_reads');
+const heartbeatSuccess = new Rate('heartbeat_success');
 const tokens = (__ENV.ACCESS_TOKENS || '').split(',').filter(Boolean);
 if (!tokens.length) throw new Error('ACCESS_TOKENS is required for real ticket authentication');
 const hold=Number(__ENV.HOLD_SECONDS || 1800);
@@ -17,10 +20,13 @@ const connectRate=Number(__ENV.CONNECT_RATE || 6);
 const ramp=Number(__ENV.RAMP_SECONDS || Math.ceil(Number(__ENV.VUS || 100)/connectRate));
 const stageSeconds=hold+ramp;
 const rooms=(__ENV.ROOM_IDS || __ENV.ROOM_ID || '1').split(',');
+const historySync=__ENV.HISTORY_SYNC==='1';
 export const options = {
   summaryTrendStats: ['avg','min','med','max','p(90)','p(95)','p(99)'],
   scenarios:{connections:{executor:'constant-vus',vus:Number(__ENV.VUS || 100),duration:`${stageSeconds}s`,gracefulStop:'15s'}},
-  thresholds:{...((__ENV.ROLE || 'receiver')==='publisher' ? {chat_acceptance:['rate>0.9']} : {}),handshake_success:['rate>0.99'],broadcast_delay:['p(95)<300'],broadcast_received:['count>0']},
+  thresholds:{...((__ENV.ROLE || 'receiver')==='publisher' ? {chat_acceptance:['rate>0.9']} : {}),
+    ...(historySync ? {history_sync_success:['rate>0.99'],history_sync_reads:['count>0'],heartbeat_success:['rate>0.99']} : {}),
+    handshake_success:['rate>0.99'],broadcast_delay:['p(95)<300'],broadcast_received:['count>0']},
 };
 export default function () {
   if (exec.vu.iterationInScenario===0) sleep((__VU-1)/connectRate);
@@ -38,8 +44,31 @@ export default function () {
   const room=rooms[(__VU-1)%rooms.length];
   const base=__ENV.WS_URL || root.replace(/^http/,'ws');
   const role=__ENV.ROLE || 'receiver';
+  const historyHeaders={Authorization:`Bearer ${token}`};
   gaps.add(0); received.add(0);
   const last={}; const pending={}; let confirmed=0; let sequence=0; let connected=false; let heartbeat=0; let closeCode=0;
+  let recentIds=[];
+  function rememberIds(ids) {
+    recentIds=[...new Set(recentIds.concat(ids))].sort((a,b)=>a-b).slice(-100);
+  }
+  function readHistory() {
+    let cursor=recentIds[0] || 0;
+    for (let page=0;page<20 && Date.now()<deadline;page++) {
+      const result=http.get(`${root}/api/v1/live/rooms/${room}/messages?afterId=${cursor}&limit=100`,{
+        headers:historyHeaders, timeout:'3s', tags:{operation:'chat_history',name:'chat_history'},
+      });
+      let messages;
+      try { messages=result.json().data; } catch (_) { /* counted as a failure */ }
+      const ok=result.status===200 && Array.isArray(messages);
+      historySuccess.add(ok); historyReads.add(1);
+      if (!ok || messages.length===0) return;
+      const ids=messages.map(item=>item.id);
+      rememberIds(ids);
+      const next=Math.max(...ids);
+      if (messages.length<100 || next<=cursor) return;
+      cursor=next;
+    }
+  }
   const res=ws.connect(`${base}/ws/chat?roomId=${room}&ticket=${encodeURIComponent(ticket.json().data.ticket)}`,{},socket=>{
     socket.on('open',()=>{
       if (__ENV.AUDIT==='1') console.log(JSON.stringify({audit:'open',run:__ENV.RUN_ID || 'ws',receiver:__VU,role,room,at:Date.now()}));
@@ -56,6 +85,11 @@ export default function () {
       if (event.type==='CONNECTED' && !connected) {
         connected=true;
         if (__ENV.AUDIT==='1') console.log(JSON.stringify({audit:'ready',run:__ENV.RUN_ID || 'ws',receiver:__VU,role,room,at:Date.now()}));
+        if (historySync) {
+          // Allow queued socket events to run before the first history query.
+          socket.setTimeout(readHistory,50);
+          socket.setInterval(readHistory,30000+Math.floor(Math.random()*10000));
+        }
       }
       if (event.type==='HEARTBEAT_ACK') heartbeat++;
       if (event.type==='ERROR') chatRejected.add(1,{code:event.code || 'unknown'});
@@ -64,6 +98,7 @@ export default function () {
         if (__ENV.AUDIT==='1') console.log(JSON.stringify({audit:'accepted',run:sample.run,role,receiver:__VU,publisher:sample.publisher,sequence:sample.sequence,room,id:event.id,at:Date.now(),sentAt:sample.sentAt}));
       }
       if (event.type!=='CHAT') return;
+      if (historySync && Number.isSafeInteger(event.id)) rememberIds([event.id]);
       let sample; try { sample=JSON.parse(event.content); } catch (_) { return; }
       if (sample.run===(__ENV.RUN_ID || 'ws')) {
         delay.add(Math.max(0,Date.now()-sample.sentAt)); received.add(1);
@@ -87,6 +122,7 @@ export default function () {
     console.warn(`websocket rejected status=${res?.status || 0} connected=${connected} closeCode=${closeCode}`);
   }
   check(heartbeat,{'heartbeat received':n=>n>0});
+  if (historySync) heartbeatSuccess.add(heartbeat>0);
   console.log(JSON.stringify({run:__ENV.RUN_ID,receiver:__VU,room,published:sequence,lastSeen:last,heartbeat}));
   if (Date.now()>=deadline) sleep(5);
 }
