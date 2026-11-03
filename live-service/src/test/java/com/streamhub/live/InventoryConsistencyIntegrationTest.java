@@ -52,6 +52,23 @@ class InventoryConsistencyIntegrationTest {
             tx.executeWithoutResult(status->recovery.rebuild(900));
             assertThat(redis.opsForValue().get(RedisKeys.activityStock(900))).isEqualTo("1");
             assertThat(redis.opsForSet().size(RedisKeys.activityUsers(900))).isEqualTo(2);
+            String prefix = "activity:{900}:";
+            String epoch = redis.opsForValue().get(prefix + "epoch");
+            assertThat(tx.<Boolean>execute(status -> recovery.reconcile(900))).isFalse();
+            redis.opsForValue().set(prefix + "stock", "0");
+            redis.opsForSet().add(prefix + "users", "777");
+            redis.opsForHash().put(prefix + "reservations", "777", "provisional:" + java.time.Instant.now().getEpochSecond());
+            assertThat(tx.<Boolean>execute(status -> recovery.reconcile(900))).isFalse();
+            assertThat(redis.opsForValue().get(prefix + "epoch")).isEqualTo(epoch);
+            redis.opsForHash().put(prefix + "reservations", "777", "provisional:1");
+            assertThat(tx.<Boolean>execute(status -> recovery.reconcile(900))).isTrue();
+            assertThat(redis.opsForSet().isMember(prefix + "users", "777")).isFalse();
+            // Equal cardinality with the wrong buyers still requires repair.
+            String buyer = redis.opsForSet().members(prefix + "users").iterator().next();
+            redis.opsForSet().remove(prefix + "users", buyer);
+            redis.opsForSet().add(prefix + "users", "888");
+            assertThat(tx.<Boolean>execute(status -> recovery.reconcile(900))).isTrue();
+            assertThat(redis.opsForSet().isMember(prefix + "users", buyer)).isTrue();
             // Race inventory snapshots against new reservations on a second activity.
             jdbc.update("INSERT INTO activity(id,room_id,name,stock,status,starts_at,ends_at) VALUES (901,1,'race',5,'ACTIVE',NOW()-INTERVAL 1 HOUR,NOW()+INTERVAL 1 HOUR)");
             redis.opsForValue().set(RedisKeys.activityStock(901),"999");

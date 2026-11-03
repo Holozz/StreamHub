@@ -29,12 +29,15 @@ public class ActivityService {
                     + "if stock <= 0 then return -1 end "
                     + "redis.call('DECR', KEYS[1]) "
                     + "redis.call('SADD', KEYS[2], ARGV[1]) "
-                    + "redis.call('HSET', KEYS[5], ARGV[1], ARGV[2]) "
+                    + "local now = redis.call('TIME') "
+                    + "redis.call('HSET', KEYS[5], ARGV[1], ARGV[2] .. ':' .. now[1]) "
                     + "return tonumber(redis.call('GET', KEYS[4]) or '0') + 1",
             Long.class);
     private static final RedisScript<Long> ROLLBACK_SCRIPT = RedisScript.of(
             "if tonumber(redis.call('GET', KEYS[3]) or '0') + 1 ~= tonumber(ARGV[2]) then return 0 end "
-                    + "if ARGV[3] ~= '' and redis.call('HGET', KEYS[4], ARGV[1]) ~= ARGV[3] then return 0 end "
+                    + "local owner = redis.call('HGET', KEYS[4], ARGV[1]) "
+                    + "if ARGV[3] ~= '' and (not owner or (owner ~= ARGV[3] and "
+                    + "string.sub(owner, 1, #ARGV[3] + 1) ~= ARGV[3] .. ':')) then return 0 end "
                     + "redis.call('HDEL', KEYS[4], ARGV[1]) "
                     + "local removed = redis.call('SREM', KEYS[2], ARGV[1]) "
                     + "if removed == 1 then return redis.call('INCR', KEYS[1]) end "
@@ -231,7 +234,7 @@ public class ActivityService {
     public int reconcileActiveInventory() {
         int repaired = 0;
         for (Activity activity : activityRepository.findActive()) {
-            inventoryRecovery.rebuild(activity.id()); repaired++;
+            if (inventoryRecovery.reconcile(activity.id())) repaired++;
         }
         return repaired;
     }

@@ -89,7 +89,10 @@ export default function () {
   }
   if (ambiguous) {
     if(located)ambiguousAccepted.add(1);
-    console.warn(JSON.stringify({audit:'ambiguous_order_resolution',orderNo,httpStatus:res.status,located,finalStatus}));
+    const apiCode=typeof data?.code==='string' && /^[A-Z0-9_-]{1,40}$/.test(data.code) ? data.code : null;
+    const inventoryRecovery=apiCode==='COMMON-503' &&
+      ['活动库存恢复中','活动库存已恢复，请重试'].includes(data?.message);
+    console.warn(JSON.stringify({audit:'ambiguous_order_resolution',orderNo,httpStatus:res.status,apiCode,inventoryRecovery,located,finalStatus}));
   }
   if (!located || finalStatus==='UNKNOWN' || !finalStatus) unconfirmed.add(1);
   else if (finalStatus==='PENDING') pending.add(1);
