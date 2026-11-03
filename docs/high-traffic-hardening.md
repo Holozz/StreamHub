@@ -16,7 +16,7 @@ WebSocket 每连接 FIFO 队列默认 256 条/256 KiB（包含正在发送的消
 
 已有房间在 Redis 订阅恢复期间也拒绝新连接，不能因为保留了房间引用就视作订阅就绪；失败加入不增加引用计数。legacy 模式同样要求全局订阅就绪，既有连接保留心跳与本地发送能力。
 
-业务握手使用 streamhub_realtime_admission_rejected_total 的固定 reason 标签区分 invalid_request、room_missing、room_unavailable、user_inactive、user_unavailable、node_capacity、room_capacity 和 subscription_unavailable，不附带用户/房间 ID。注册计数为 streamhub_realtime_admission_registered_total；它不等于客户端已经收到 CONNECTED，须与客户端审计比较。用户服务暂时不可用不再当作封禁用户，使用可重试的 1013 关闭码；明确停用或不存在的用户仍为 1008。注册前关闭也走独立有界关闭线程。
+业务握手使用 streamhub_realtime_admission_rejected_total 的固定 reason 标签区分 invalid_request、room_missing、room_unavailable、user_inactive、user_unavailable、node_capacity、room_capacity 和 subscription_unavailable，不附带用户/房间 ID。注册计数为 streamhub_realtime_admission_registered_total；它不等于客户端已经收到 CONNECTED，须与客户端审计比较。暂时不可用、过载及慢连接使用应用关闭码 4001（Retry later），客户端按现有退避策略重连；明确停用或不存在的用户仍为 1008。注册前关闭也走独立有界关闭线程。[Gateway 4.2.4 路由过滤器](https://raw.githubusercontent.com/spring-cloud/spring-cloud-gateway/v4.2.4/spring-cloud-gateway-server/src/main/java/org/springframework/cloud/gateway/filter/WebsocketRoutingFilter.java) 会把 1013 改写为 1002，4001 可透传，已由真实网关控制例验证。
 
 活动和房间的展示/前置筛选使用 Redis 元数据缓存，正常 TTL 30～35s、空值 3s；同节点按 Key 合并回源，数据库回源并发最多 16。缓存异常可有界回源。业务变更事务提交后失效，失效失败由 TTL 收敛；展示短暂过期允许，封禁/禁言/钱包不缓存为判断依据。成功创建秒杀订单时用数据库条件更新重新检查活动状态、时间和预占上限。
 

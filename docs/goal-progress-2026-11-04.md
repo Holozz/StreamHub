@@ -29,4 +29,6 @@
 - 库存迁移/回滚契约四项真实 MySQL 测试通过，完整 Java 57 项、真实集成 13 项均零跳过，细节见 [迁移报告](migration-rollback-2026-11-04.md)。
 - 已查询可访问的保存云环境，结果为空；本机也没有 gh 或已配置外部部署主机。外部独立机器与生产环境验收仍缺真实环境。
 
-受控用户服务中断已确认服务端记录 user_unavailable，但真实客户端收到 1002。检查项目安装的 Spring Cloud Gateway 4.2.4 主源，发现 WebsocketRoutingFilter 将 1013 映射为协议错误 1002。该控制例明确失败，正在修复关闭码兼容性，未计为通过。
+受控用户服务中断最初确认服务端记录 user_unavailable，但真实客户端收到 1002。[Spring Cloud Gateway 4.2.4 源码](https://raw.githubusercontent.com/spring-cloud/spring-cloud-gateway/v4.2.4/spring-cloud-gateway-server/src/main/java/org/springframework/cloud/gateway/filter/WebsocketRoutingFilter.java) 显示 WebsocketRoutingFilter 将 1013 映射为协议错误 1002。改为可透传的应用关闭码 4001，完整 Java 57 项及真实集成 13 项重新通过；admission-user-b0466bfe 在真实网关上两次均收到 4001，user_unavailable 增量为 2，User 恢复后首次业务握手成功。恢复约 44509ms 包含容器启动及健康检查等待，单次观察，不当作生产 p95。该控制例确认并修复了协议兼容性；不能把它倒推为历史 15 次失败的已证实原因。
+
+秒杀对账工具用 goal-file-20261103T183054Z 两笔真实订单验证：4 个 Outbox 事件均 SENT，数据库预占 2，Redis 剩余 8、买家 2。当前目标继续进行正式阶梯数据准备、完整混合流量及可执行部署手册。长准备数据写在忽略目录，不影响 11 月 3 日证据。

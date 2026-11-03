@@ -68,7 +68,7 @@ public class SessionSender {
         }
     }
     private void closeTransport(WebSocketSession session) {
-        closeTransport(session, CloseStatus.SERVICE_OVERLOAD);
+        closeTransport(session, RealtimeCloseStatus.RETRYABLE);
     }
     private void closeTransport(WebSocketSession session, CloseStatus status) {
         try { closers.execute(() -> { try { session.close(status); } catch (Exception ignored) { } }); }

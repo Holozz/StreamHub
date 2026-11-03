@@ -70,11 +70,11 @@ public class RoomSessionRegistry {
 
     public boolean add(long roomId, long userId, WebSocketSession session) {
         if (total.incrementAndGet() > maxTotal) {
-            total.decrementAndGet(); rejectAdmission(session, RealtimeAdmissionMetrics.Reason.NODE_CAPACITY, CloseStatus.SERVICE_OVERLOAD); return false;
+            total.decrementAndGet(); rejectAdmission(session, RealtimeAdmissionMetrics.Reason.NODE_CAPACITY, RealtimeCloseStatus.RETRYABLE); return false;
         }
         try { if (subscriptions != null) subscriptions.retain(roomId); }
         catch (RuntimeException ex) {
-            total.decrementAndGet(); rejectAdmission(session, RealtimeAdmissionMetrics.Reason.SUBSCRIPTION_UNAVAILABLE, CloseStatus.SERVICE_OVERLOAD); return false;
+            total.decrementAndGet(); rejectAdmission(session, RealtimeAdmissionMetrics.Reason.SUBSCRIPTION_UNAVAILABLE, RealtimeCloseStatus.RETRYABLE); return false;
         }
         AtomicBoolean added = new AtomicBoolean();
         sessionsByRoom.compute(roomId, (ignored, current) -> {
@@ -90,7 +90,7 @@ public class RoomSessionRegistry {
         if (!added.get()) {
             total.decrementAndGet();
             if (subscriptions != null) subscriptions.release(roomId);
-            rejectAdmission(session, RealtimeAdmissionMetrics.Reason.ROOM_CAPACITY, CloseStatus.SERVICE_OVERLOAD);
+            rejectAdmission(session, RealtimeAdmissionMetrics.Reason.ROOM_CAPACITY, RealtimeCloseStatus.RETRYABLE);
         }
         else if (admission != null) admission.registered();
         return added.get();

@@ -24,7 +24,7 @@ class SessionSenderTest {
             sender.send(blocked,"one"); assertThat(entered.await(1, TimeUnit.SECONDS)).isTrue();
             sender.send(healthy,"two"); assertThat(delivered.await(1, TimeUnit.SECONDS)).isTrue();
             assertThat(cleaned.await(2, TimeUnit.SECONDS)).isTrue();
-            verify(blocked, timeout(1000)).close(CloseStatus.SERVICE_OVERLOAD);
+            verify(blocked, timeout(1000)).close(RealtimeCloseStatus.RETRYABLE);
         } finally { release.countDown(); sender.shutdown(); }
         assertThat(metrics.get("streamhub.realtime.send.bytes").gauge().value()).isZero();
     }

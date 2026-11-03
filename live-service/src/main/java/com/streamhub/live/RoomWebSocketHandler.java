@@ -104,7 +104,7 @@ public class RoomWebSocketHandler extends TextWebSocketHandler {
 
     private void reject(WebSocketSession session, RealtimeAdmissionMetrics.Reason reason, boolean unavailable) {
         roomSessionRegistry.rejectAdmission(session, reason,
-                unavailable ? CloseStatus.SERVICE_OVERLOAD : CloseStatus.POLICY_VIOLATION);
+                unavailable ? RealtimeCloseStatus.RETRYABLE : CloseStatus.POLICY_VIOLATION);
     }
 
     @Override

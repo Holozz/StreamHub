@@ -38,7 +38,7 @@ class RealtimeAdmissionTest {
         when(users.getProfile(7)).thenThrow(new IllegalStateException("unavailable"));
         var socket = session("roomId=1&userId=7");
         handler.afterConnectionEstablished(socket);
-        verify(registry).rejectAdmission(socket, USER_UNAVAILABLE, CloseStatus.SERVICE_OVERLOAD);
+        verify(registry).rejectAdmission(socket, USER_UNAVAILABLE, RealtimeCloseStatus.RETRYABLE);
         verify(registry, never()).add(anyLong(), anyLong(), any());
     }
     @Test void authoritativeInactiveUserStillCannotJoin() throws Exception {
@@ -53,7 +53,7 @@ class RealtimeAdmissionTest {
         when(rooms.findCachedById(1)).thenThrow(new IllegalStateException("database"));
         var socket = session("roomId=1&userId=7");
         handler.afterConnectionEstablished(socket);
-        verify(registry).rejectAdmission(socket, ROOM_UNAVAILABLE, CloseStatus.SERVICE_OVERLOAD);
+        verify(registry).rejectAdmission(socket, ROOM_UNAVAILABLE, RealtimeCloseStatus.RETRYABLE);
         verifyNoInteractions(users);
     }
     @Test void subscriptionFailureHasItsOwnBoundedReasonAndNoConnectionLeak() {
@@ -65,7 +65,7 @@ class RealtimeAdmissionTest {
         var socket = session("roomId=1&userId=7");
         try {
             assertThat(real.add(1,7,socket)).isFalse();
-            verify(sender).closeBeforeRegistration(socket, CloseStatus.SERVICE_OVERLOAD);
+            verify(sender).closeBeforeRegistration(socket, RealtimeCloseStatus.RETRYABLE);
             assertThat(meter.get("streamhub.realtime.admission.rejected").tag("reason","subscription_unavailable").counter().count()).isEqualTo(1);
             verify(sender, never()).register(any(), any());
             verify(subscriptions, never()).release(anyLong());

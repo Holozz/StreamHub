@@ -112,3 +112,7 @@ HTTP 可用 ACCESS_TOKENS_FILE 指向忽略目录内的 fixture JSON（participa
 prepare-fixtures.py 新增 --stock、--activities、--fund-amount、--account-delay-ms。秒杀演示不扣钱包，纯秒杀数据可使用 --fund-amount 0；送礼仍需充值。超过 100 个账号自动保存私有 checkpoint，也可指定 --checkpoint；异常退出保存进度，使用相同参数加 --resume 接续。检查点包含本轮随机密码与访问凭据，只能保存在被忽略的 results；完成的 fixture 不会因 --resume 自动刷新过期 Token。
 
 正式 5/7/9 阶梯和最高档 30 分钟确认，按阶段使用不同活动，可复用同一批真实用户；9/s 稳态需至少 16201 个参与者，准备 16220 留少量边界余量。首次运行示例：`python load-tests/prepare-fixtures.py --users 16220 --activities 6 --stock 16220 --fund-amount 0 --output load-tests/results/seckill-fixture.json`。准备完成后，压力期间停止数据准备和其他干扰任务，单独冻结基线再开始测试。
+
+结束后用 `python load-tests/check-seckill-settlement.py --fixture load-tests/results/<fixture>.json --run <exact-run-prefix>` 核对客户端确认/找回数、数据库 SUCCESS、每笔两个 SENT Outbox 事件、预占数、Redis 剩余库存和买家数。可重复指定 --summary 供手工单阶段探针使用。它不计算秒杀钱包扣款（现有演示不扣款），也不自动批准容量。
+
+`node load-tests/admission-user-outage.mjs` 用真实 Ticket 进行依赖关闭码负例：仅停止隔离本机 User 服务，要求两次业务握手都未注册、客户端收到 4001、user_unavailable 增量为 2；finally 恢复 User 并确认业务握手恢复。不要与正常负载混跑，结果写入 results/admission-user-outage.json，失败也保留。
