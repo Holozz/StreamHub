@@ -35,3 +35,5 @@
 原始数据位于被忽略的 results：retained-clean-baseline/after-a/after-b-20261103.json、两轮 k6 审计和慢端日志、browser-chat-failover.json。类直方图仅有类计数及字节数，没有对象字段或堆转储。
 
 尚需正式 API/交易阶梯和长稳态、独立压测机容量验收以及发布/回滚演练；最终容量上限仍未确定。
+
+库存端到端突发已补：20 个不同账号竞争 5 件库存，5 个成功、15 个业务拒绝，5 笔成功请求重复提交后仍仅 5 个订单和 5 个唯一买家，数据库 reserved_count=5。原始结果 inventory-burst.json；这是库存和幂等验证，不是秒杀容量或扣款验证。

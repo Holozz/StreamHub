@@ -71,3 +71,5 @@ run-capacity.ps1 执行 5 分钟预热、每级 10 分钟、每级约增加 25%�
 聊天前端故障补偿演练：在其他压测连接全部退出、fixture 凭据仍有效时，运行 `node load-tests/browser-chat-failover.mjs`。可用 CHROMIUM_PATH 指定 Edge/Chromium。脚本创建隔离房间和浏览器账号，通过真实 HttpOnly Cookie 恢复登录，定位浏览器所在 Live，并把独立发布者放在另一节点；随后重启浏览器所在节点，核验实际 ChatPanel 重连、历史补偿、消息去重及恢复后 UI 发言。发布结束后检查无观众节点的退订。脚本只重启两个已知 StreamHub Live 中的一个，finally 恢复该节点并关闭本次浏览器/发布端，结果写入 results/browser-chat-failover.json。它是功能演练，不是延迟或容量测试。
 
 GC 存活对象验证须在负载结束后进行，不能与 SLO 计时混用，步骤见 [JVM 诊断](../docs/jvm-memory-diagnostics.md)。慢端 SLOW_MAX_LIFETIME_MS 为可选的客户端主动关闭看门狗；开启时记录它验证的是客户端重连路径，不能把主动关闭算成服务端背压隔离。
+
+库存端到端检查运行 `python load-tests/inventory-burst.py`：仅允许 localhost 隔离 fixture，活动必须未产生订单，参与者数量必须大于库存。并发抢购后核对数据库预占数、成功订单数和唯一买家数，并重放成功订单的同一请求验证幂等。活动会被实际消费，重复测试须重新准备活动。该检查不测秒杀吞吐，也不假定当前活动订单具有钱包扣款语义。
