@@ -33,9 +33,17 @@ def request(path, body=None, token=None):
             return result['data']
         except urllib.error.HTTPError as error:
             if error.code in (429, 502, 503, 504) and attempt < 4:
+                print(f'Retrying {path} after HTTP {error.code}', flush=True)
                 time.sleep(max(1, int(error.headers.get('Retry-After', '1'))))
                 continue
             details=json.load(error)
+            if (path == '/api/v1/auth/register' and error.code == 400
+                    and details.get('message') == '用户名已存在'):
+                # A timed-out registration may have committed before the retry.
+                # Login must prove ownership with this run's random password.
+                print('Recovering prepared registration through login', flush=True)
+                return request('/api/v1/auth/login', {
+                    'username': body['username'], 'password': body['password']})
             raise RuntimeError(f'API HTTP {error.code}: {path}, code={details.get("code")}, message={details.get("message")}') from None
     raise RuntimeError('Retry limit exceeded')
 
