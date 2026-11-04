@@ -80,4 +80,4 @@ MySQL 应用级扩展最初因自动审批用量限制未执行。审批恢复�
 - 故障前已提交订单、流水、SENT Outbox 和活动库存快照保持不变。故障前与恢复后分别创建一笔成功送礼，共 4 条唯一流水，订单总额、双方钱包变化均为 2。
 - 最后全库检查的库存预占不一致、重复活动用户、重复流水业务号、负余额、钱包与流水不一致计数均为 0；无待处理送礼订单或未投递 Outbox。三 MySQL ONLINE，mysql-2 为可写主，8 个应用与 3 个 exporter 均 up。
 
-原始记录为 results/mysql-business-recovery.json、mysql-business-infra.log、mysql-business-final-invariants.tsv。该测试在故障期间只读单，未验证故障瞬间在途交易的提交结果，也不保证任意故障零丢失。复现与剩余验收见 [收尾清单](verification-handoff-2026-11-03.md)。
+原始记录为 results/mysql-business-recovery.json、mysql-business-infra.log、mysql-business-final-invariants.tsv。该测试在故障期间只读单，未验证故障瞬间在途交易的提交结果，也不保证任意故障零丢失。复现与剩余验收见 [最新验收索引](acceptance-status-2026-11-04.md)；具体复现命令见 [压测说明](../load-tests/README.md)。

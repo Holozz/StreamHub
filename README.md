@@ -80,7 +80,7 @@ StreamHub/
 | 服务间调用 | OpenFeign、Feign HC5、连接池和超时配置 | Live 服务校验用户、复用 HTTP 连接和服务间访问 |
 | 实时通信 | Spring WebSocket、WebSocket Gateway | 弹幕、礼物和活动事件实时下发 |
 | 数据库 | MySQL 8.4、Spring JDBC、HikariCP | 业务事实、订单、钱包流水和历史消息 |
-| 数据库变更 | Flyway | 按版本执行数据库迁移，当前包含 V1 至 V7 |
+| 数据库变更 | Flyway | 按版本执行数据库迁移，当前包含 V1 至 V9 |
 | 缓存与高并发 | Redis 7.4、Redis Lua、ZSet、Pub/Sub | 在线状态、榜单、库存、限流和跨节点广播 |
 | 异步消息 | Apache RocketMQ 5.3.1 | 礼物/活动订单异步处理、事务 Outbox、延时消息、消费重试和死信隔离 |
 | 音视频 | SRS 6、RTMP、WebRTC、HTTP-FLV、HLS | 推流、播放和 WebRTC 信令 |
@@ -350,7 +350,7 @@ Compose 使用命名卷持久化 MySQL、Redis、RocketMQ、Nacos、MinIO、Prom
 - [架构说明](docs/architecture.md)：服务职责、媒体边界、Redis Key 和监控指标。
 - [关键时序图](docs/sequences.md)：弹幕、虚拟礼物和秒杀链路。
 - [一致性与幂等](docs/consistency.md)：订单状态、库存、流水和补偿策略。
-- [面试讲解提纲](docs/interview-guide.md)：一分钟介绍、核心亮点和常见追问。
+- [面试讲解提纲](docs/interview-preparation.md)：一分钟介绍、核心亮点和常见追问。
 - [故障演练](docs/fault-drills.md)：Redis、RocketMQ、Live 节点和对账任务的演练方式。
 - [性能基线](docs/performance-baseline.md)：压测与故障演练结果记录。
 - [生产化部署补强](docs/production-hardening.md)：多实例、超时预算、限流熔断和可选 SkyWalking 配置。
