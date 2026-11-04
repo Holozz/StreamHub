@@ -7,6 +7,17 @@ if (!(Get-Command k6 -ErrorAction SilentlyContinue)) { throw 'Install k6 on the 
 if (!$env:ACCESS_TOKENS -and !($Scenario -eq 'http' -and $env:ACCESS_TOKENS_FILE)) { throw 'Set ACCESS_TOKENS, or ACCESS_TOKENS_FILE for HTTP.' }
 if ($env:ACCESS_TOKENS -and $env:ACCESS_TOKENS_FILE) {throw 'Choose one participant credential source.'}
 if ($Scenario -eq 'websocket' -and $Start -eq 10) { $Start=100 }
+if ($Scenario -eq 'websocket') {
+    $receiverRate=if($env:WS_RECEIVER_CONNECT_RATE){[double]$env:WS_RECEIVER_CONNECT_RATE}else{2}
+    $publisherRate=if($env:WS_PUBLISHER_CONNECT_RATE){[double]$env:WS_PUBLISHER_CONNECT_RATE}else{0.5}
+    $slowRate=if($env:WS_SLOW_CONNECT_RATE){[double]$env:WS_SLOW_CONNECT_RATE}else{0.5}
+    foreach($rate in @($receiverRate,$publisherRate,$slowRate)) {
+        if([double]::IsNaN($rate) -or [double]::IsInfinity($rate) -or $rate -le 0 -or $rate -gt 1000) {throw 'Connection rates must be finite, positive and at most 1000/s.'}
+    }
+    $env:WS_RECEIVER_CONNECT_RATE=$receiverRate.ToString([Globalization.CultureInfo]::InvariantCulture)
+    $env:WS_PUBLISHER_CONNECT_RATE=$publisherRate.ToString([Globalization.CultureInfo]::InvariantCulture)
+    $env:WS_SLOW_CONNECT_RATE=$slowRate.ToString([Globalization.CultureInfo]::InvariantCulture)
+}
 $root=(Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $out=Join-Path $root $OutputDirectory
 New-Item -ItemType Directory -Path $out -Force | Out-Null
@@ -23,7 +34,7 @@ if($env:ACCESS_TOKENS_FILE) {
     if(!(Test-Path -LiteralPath $env:ACCESS_TOKENS_FILE -PathType Leaf)){throw 'Participant file does not exist'}
     $manifest.participantDataset=@{file=[IO.Path]::GetFileName($env:ACCESS_TOKENS_FILE);sha256=(Get-FileHash -LiteralPath $env:ACCESS_TOKENS_FILE -Algorithm SHA256).Hash}
 }
-foreach($name in @('BASE_URL','WS_URL','KIND','ROOM_ID','ROOM_IDS','ACTIVITY_ID','CHAT_INTERVAL_MS','ROLE','CLOCK_OFFSET_MS','CLOCK_UNCERTAINTY_MS','SUT_RESOURCES','JAVA_TOOL_OPTIONS','AUTH_DB_POOL_MAX_SIZE','USER_DB_POOL_MAX_SIZE','LIVE_DB_POOL_MAX_SIZE','GATEWAY_IP_RATE','CHAT_ROOM_RATE','STREAMHUB_MAX_SESSIONS','STREAMHUB_SEND_THREADS')) {
+foreach($name in @('BASE_URL','WS_URL','KIND','ROOM_ID','ROOM_IDS','ACTIVITY_ID','CHAT_INTERVAL_MS','ROLE','CLOCK_OFFSET_MS','CLOCK_UNCERTAINTY_MS','SUT_RESOURCES','JAVA_TOOL_OPTIONS','AUTH_DB_POOL_MAX_SIZE','USER_DB_POOL_MAX_SIZE','LIVE_DB_POOL_MAX_SIZE','GATEWAY_IP_RATE','CHAT_ROOM_RATE','STREAMHUB_MAX_SESSIONS','STREAMHUB_SEND_THREADS','WS_RECEIVER_CONNECT_RATE','WS_PUBLISHER_CONNECT_RATE','WS_SLOW_CONNECT_RATE')) {
     $manifest.parameters[$name]=[Environment]::GetEnvironmentVariable($name)
 }
 $manifest | ConvertTo-Json -Depth 5 | Set-Content (Join-Path $out "$run-manifest.json")
@@ -44,15 +55,15 @@ function Invoke-Load([int]$Amount,[string]$Phase,[int]$Seconds) {
     if (!$env:CHAT_INTERVAL_MS) {$env:CHAT_INTERVAL_MS='1000'}
     $slow=[Math]::Floor($Amount*0.1); $publishers=[Math]::Max(1,[Math]::Ceiling($Amount*0.1))
     $normal=$Amount-$slow-$publishers
-    $env:VUS="$normal"; $env:CONNECT_RATE='2'
-    $env:RAMP_SECONDS="$(2+[Math]::Ceiling([Math]::Max($normal/2,[Math]::Max($slow*2,$publishers*2))))"
+    $env:VUS="$normal"; $env:CONNECT_RATE=$env:WS_RECEIVER_CONNECT_RATE
+    $env:RAMP_SECONDS="$(2+[Math]::Ceiling([Math]::Max($normal/$receiverRate,[Math]::Max($slow/$slowRate,$publishers/$publisherRate))))"
     $env:STAGE_SECONDS="$( $Seconds+[int]$env:RAMP_SECONDS )"
     if (($env:ACCESS_TOKENS.Split(',').Count) -lt $publishers) {throw 'Not enough distinct publisher accounts for this load level.'}
     $publisherAudit=Join-Path $out "$run-$Phase-$Amount-publisher-audit.log"
     $receiverAudit=Join-Path $out "$run-$Phase-$Amount-receiver-audit.log"
     $pubOptions=@{
         FilePath=(Get-Command k6).Source
-        ArgumentList=@('run','--address','127.0.0.1:0','--log-format','json','-e','ROLE=publisher','-e','CONNECT_RATE=0.5','-e',"VUS=$publishers",'--console-output',('"'+$publisherAudit+'"'),('"'+(Join-Path $PSScriptRoot "k6/$script")+'"'))
+        ArgumentList=@('run','--address','127.0.0.1:0','--log-format','json','-e','ROLE=publisher','-e',"CONNECT_RATE=$env:WS_PUBLISHER_CONNECT_RATE",'-e',"VUS=$publishers",'--console-output',('"'+$publisherAudit+'"'),('"'+(Join-Path $PSScriptRoot "k6/$script")+'"'))
         PassThru=$true
         RedirectStandardOutput=(Join-Path $out "$run-$Phase-$Amount-publisher.log")
         RedirectStandardError=(Join-Path $out "$run-$Phase-$Amount-publisher-error.log")
@@ -63,7 +74,7 @@ function Invoke-Load([int]$Amount,[string]$Phase,[int]$Seconds) {
     try {
         if ($slow -gt 0) {
             $env:SLOW_CONNECTIONS="$slow"
-            $env:SLOW_CONNECT_INTERVAL_MS='2000'
+            $env:SLOW_CONNECT_INTERVAL_MS="$([Math]::Ceiling(1000/$slowRate))"
             $slowOptions=@{FilePath=(Get-Command node).Source;ArgumentList=@(('"'+(Join-Path $PSScriptRoot 'slow-clients.mjs')+'"'));PassThru=$true;RedirectStandardError=(Join-Path $out "$run-$Phase-$Amount-slow.log")}
             if ($IsWindows -or $PSVersionTable.PSEdition -eq 'Desktop') {$slowOptions.WindowStyle='Hidden'}
             $slowProcess=Start-Process @slowOptions

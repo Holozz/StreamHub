@@ -55,6 +55,10 @@ $env:ROOM_IDS='1'
 
 多房间将 ROOM_IDS 设置为逗号列表，并核对没有该房间观众的节点没有相应订阅；同样进行 Live 节点重启、Redis 切主测试。故障阶段允许短暂断线，必须另外报告缺失与历史补偿，不与正常稳态 SLO 混算。高负载审计日志会增加压测机 I/O，应单独报告其开销。
 
+同源连接爬坡由 WS_RECEIVER_CONNECT_RATE、WS_PUBLISHER_CONNECT_RATE、WS_SLOW_CONNECT_RATE 控制，默认分别为 2、0.5、0.5 条/秒。参数写入 manifest，爬坡时间自动按最慢一组计算，随后继续保持规定的稳态时长。初始升级失败仍计入握手指标。
+
+空闲时执行 `node load-tests/room-subscription-lifecycle.mjs <private-fixture.json>`，要求房间起初没有观众。工具经真实 Ticket 加入一个连接，核对只有一个节点订阅、全局频道无订阅，重新加入后延迟退订被取消，末连接离开后频道和 Presence 清零。
+
 ## 阶梯、稳态与结论
 
 run-capacity.ps1 执行 5 分钟预热、每级 10 分钟、每级约增加 25%；首次阈值失败停止加压，对上一档再做 30 分钟稳态确认。监控中若出现持续 MQ/Outbox 积压、内存增长或连接池等待，即使 k6 阈值通过也不能批准该档容量。
