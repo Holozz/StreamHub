@@ -128,4 +128,8 @@ prepare-fixtures.py 新增 --stock、--activities、--fund-amount、--account-de
 
 空闲时运行 `python load-tests/mysql-inflight-recovery.py --fixture <ignored-funded-gift.json>`。脚本只连接 localhost 的 streamhub-ha，先持有测试发送方的钱包锁，再创建 PENDING 送礼订单。确认消费事务实际等待该锁后，调用既有主节点故障脚本。要求锁连接在故障时断开、订单恢复为 SUCCESS、原身份重放仍只有两条唯一流水、双方余额与金额精确一致。故障脚本负责在 finally 中恢复原节点。测试期间暂停其他负载，保留 JSON 和基础设施日志。
 
+## 旧二进制回退
+
+从本地 Git `01359bd` 导出到忽略的 `.tools/rollback-01359bd`，在该目录执行 `mvn -o -pl live-service -am -DskipTests package`。保留当前工作区的新 Live JAR，执行 `python load-tests/binary-rollback.py --old-jar .tools/rollback-01359bd/live-service/target/live-service-0.1.0-SNAPSHOT.jar`。脚本在现有本地 HA MySQL 中新建随机 schema 和专属账号，另外启动隔离 Redis，并使用独立 MQ 主题和组，通过仅绑定 loopback 的服务端口验证实际升级、回退和维护后重升。测试 schema、结果及私有环境文件保留在本机，临时应用/Redis 容器退出后清理。受内存限制时先暂停演练副本，结束后恢复。
+
 正式运行核对实际 HTTP 调度与全部正常连接的 CONNECTED 区间重叠至少 5/30 分钟。历史查询使用独立 VU，每 30～40 秒从最近 100 条重叠拉取并独立统计成功率，使 HTTP 等待与弹幕接收保持并行。慢客户端必须全部完成升级，允许被服务器关闭并重连；其数量单独报告。所有子进程均须正常结束，且独立广播审计不得有应送达缺失。UTC run ID 打印后写入忽略目录，含 fixture 哈希和各阶段结果，不输出令牌。脚本只核验负载和广播；运行前用 `check-gift-settlement.py --fixture ... --baseline ... --capture` 保存钱包基线，运行后用同一 fixture 对账，`--run <UTC>-mixed-gift`；秒杀使用 `check-seckill-settlement.py --run <UTC>-mixed-seckill`，并把资源与积压证据单独纳入报告。
