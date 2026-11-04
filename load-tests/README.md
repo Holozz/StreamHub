@@ -124,4 +124,8 @@ prepare-fixtures.py 新增 --stock、--activities、--fund-amount、--account-de
 
 本机可使用 `prepare-mixed-fixtures.py --funded-fixture <funded.json> --seckill-fixture <bulk.json> --gift-output <mixed-gift.json> --seckill-output <mixed-buy.json> --stock 9200 --activities 4` 在秒杀房间新建两组活动，供短验证和正式验收分别使用。输出和输入均在忽略目录；复用已充值账号，禁止让主播或秒杀用户同时作为送礼账户。失败时保留已创建活动 ID，修复后使用新的输出路径。
 
+## MySQL 在途订单故障
+
+空闲时运行 `python load-tests/mysql-inflight-recovery.py --fixture <ignored-funded-gift.json>`。脚本只连接 localhost 的 streamhub-ha，先持有测试发送方的钱包锁，再创建 PENDING 送礼订单。确认消费事务实际等待该锁后，调用既有主节点故障脚本。要求锁连接在故障时断开、订单恢复为 SUCCESS、原身份重放仍只有两条唯一流水、双方余额与金额精确一致。故障脚本负责在 finally 中恢复原节点。测试期间暂停其他负载，保留 JSON 和基础设施日志。
+
 正式运行核对实际 HTTP 调度与全部正常连接的 CONNECTED 区间重叠至少 5/30 分钟。历史查询使用独立 VU，每 30～40 秒从最近 100 条重叠拉取并独立统计成功率，使 HTTP 等待与弹幕接收保持并行。慢客户端必须全部完成升级，允许被服务器关闭并重连；其数量单独报告。所有子进程均须正常结束，且独立广播审计不得有应送达缺失。UTC run ID 打印后写入忽略目录，含 fixture 哈希和各阶段结果，不输出令牌。脚本只核验负载和广播；运行前用 `check-gift-settlement.py --fixture ... --baseline ... --capture` 保存钱包基线，运行后用同一 fixture 对账，`--run <UTC>-mixed-gift`；秒杀使用 `check-seckill-settlement.py --run <UTC>-mixed-seckill`，并把资源与积压证据单独纳入报告。
