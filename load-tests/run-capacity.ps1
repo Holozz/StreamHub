@@ -44,15 +44,15 @@ function Invoke-Load([int]$Amount,[string]$Phase,[int]$Seconds) {
     if (!$env:CHAT_INTERVAL_MS) {$env:CHAT_INTERVAL_MS='1000'}
     $slow=[Math]::Floor($Amount*0.1); $publishers=[Math]::Max(1,[Math]::Ceiling($Amount*0.1))
     $normal=$Amount-$slow-$publishers
-    $env:VUS="$normal"; $env:CONNECT_RATE='6'
-    $env:RAMP_SECONDS="$(2+[Math]::Ceiling([Math]::Max($normal/6,[Math]::Max($slow,$publishers))))"
+    $env:VUS="$normal"; $env:CONNECT_RATE='2'
+    $env:RAMP_SECONDS="$(2+[Math]::Ceiling([Math]::Max($normal/2,[Math]::Max($slow*2,$publishers*2))))"
     $env:STAGE_SECONDS="$( $Seconds+[int]$env:RAMP_SECONDS )"
     if (($env:ACCESS_TOKENS.Split(',').Count) -lt $publishers) {throw 'Not enough distinct publisher accounts for this load level.'}
     $publisherAudit=Join-Path $out "$run-$Phase-$Amount-publisher-audit.log"
     $receiverAudit=Join-Path $out "$run-$Phase-$Amount-receiver-audit.log"
     $pubOptions=@{
         FilePath=(Get-Command k6).Source
-        ArgumentList=@('run','--address','127.0.0.1:0','--log-format','json','-e','ROLE=publisher','-e','CONNECT_RATE=1','-e',"VUS=$publishers",'--console-output',('"'+$publisherAudit+'"'),('"'+(Join-Path $PSScriptRoot "k6/$script")+'"'))
+        ArgumentList=@('run','--address','127.0.0.1:0','--log-format','json','-e','ROLE=publisher','-e','CONNECT_RATE=0.5','-e',"VUS=$publishers",'--console-output',('"'+$publisherAudit+'"'),('"'+(Join-Path $PSScriptRoot "k6/$script")+'"'))
         PassThru=$true
         RedirectStandardOutput=(Join-Path $out "$run-$Phase-$Amount-publisher.log")
         RedirectStandardError=(Join-Path $out "$run-$Phase-$Amount-publisher-error.log")
@@ -63,6 +63,7 @@ function Invoke-Load([int]$Amount,[string]$Phase,[int]$Seconds) {
     try {
         if ($slow -gt 0) {
             $env:SLOW_CONNECTIONS="$slow"
+            $env:SLOW_CONNECT_INTERVAL_MS='2000'
             $slowOptions=@{FilePath=(Get-Command node).Source;ArgumentList=@(('"'+(Join-Path $PSScriptRoot 'slow-clients.mjs')+'"'));PassThru=$true;RedirectStandardError=(Join-Path $out "$run-$Phase-$Amount-slow.log")}
             if ($IsWindows -or $PSVersionTable.PSEdition -eq 'Desktop') {$slowOptions.WindowStyle='Hidden'}
             $slowProcess=Start-Process @slowOptions
