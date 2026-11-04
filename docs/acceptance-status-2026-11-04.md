@@ -2,6 +2,8 @@
 
 本表按原五批计划汇总截至 2026-11-04 的验证范围。数字和失败轮可从专项报告追溯到忽略目录中的原始结果。
 
+仓库内已保存[脱敏证据包](evidence/README.md)，包含 58 个原始文件的校验值、结果摘要与快照。最终五项全库业务不变量均为 0，11 个监控目标全部 up，Outbox 和消费积压均为 0，HA 组件就绪检查通过。
+
 | 要求 | 当前证据 | 状态 |
 |---|---|---|
 | 入口 IP 保护、可信身份、跨实例额度、拒绝后无业务 SQL | Gateway Support、TradeAdmissionFilter、ChatAdmission、TrafficGuard 和真实 Redis 测试，真实 Ticket 429 | 本地通过 |
