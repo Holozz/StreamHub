@@ -8,13 +8,15 @@ import unittest
 SCRIPT=Path(__file__).with_name('audit-broadcast.py')
 
 class BroadcastAuditTest(unittest.TestCase):
-    def audit(self, events, legacy=False):
+    def audit(self, events, legacy=False, minimum_hold=None):
         scratch=SCRIPT.parent/'results'
         scratch.mkdir(exist_ok=True)
         with tempfile.TemporaryDirectory(dir=scratch) as folder:
             path=Path(folder)/'events.jsonl'
             path.write_text('\n'.join(json.dumps(event) for event in events),encoding='utf-8')
-            return subprocess.run([sys.executable,str(SCRIPT),*(['--legacy-open-intervals'] if legacy else []),str(path)],
+            extra=[] if minimum_hold is None else ['--minimum-hold-seconds',str(minimum_hold),
+                '--expected-receivers','1','--expected-publishers','1','--continuity-output',str(Path(folder)/'continuity.json')]
+            return subprocess.run([sys.executable,str(SCRIPT),*(['--legacy-open-intervals'] if legacy else []),*extra,str(path)],
                 text=True,encoding='utf-8',capture_output=True)
 
     def event(self,kind,at,**extra):
@@ -48,6 +50,24 @@ class BroadcastAuditTest(unittest.TestCase):
         result=self.audit([self.event('open',0),self.event('ready',1000),self.accepted(2,1500)])
         self.assertNotEqual(result.returncode,0)
         self.assertIn('close marker missing',result.stderr)
+
+    def test_message_confirmed_in_another_room_is_rejected(self):
+        accepted=self.accepted(2,1500)
+        accepted['room']='2'
+        result=self.audit([self.event('ready',1000),accepted,
+                           self.event('message',1600,id=2),self.event('close',4000)])
+        self.assertEqual(result.returncode,1)
+        self.assertEqual(json.loads(result.stdout)['crossRoom'],1)
+
+    def test_continuity_uses_business_ready_duration(self):
+        events=[self.event('open',0),self.event('ready',1000),self.accepted(2,1500),
+            self.event('message',1600,id=2),self.event('close',4000),
+            dict(audit='ready',run='test',room='1',receiver=1,role='publisher',at=900),
+            dict(audit='close',run='test',room='1',receiver=1,role='publisher',at=4100)]
+        self.assertEqual(self.audit(events,minimum_hold=2).returncode,0)
+        short=self.audit(events,minimum_hold=5)
+        self.assertNotEqual(short.returncode,0)
+        self.assertIn('shorter than required',short.stderr)
 
 if __name__=='__main__':
     unittest.main()

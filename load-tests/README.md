@@ -57,6 +57,8 @@ $env:ROOM_IDS='1'
 
 同源连接爬坡由 WS_RECEIVER_CONNECT_RATE、WS_PUBLISHER_CONNECT_RATE、WS_SLOW_CONNECT_RATE 控制，默认分别为 2、0.5、0.5 条/秒。参数写入 manifest，爬坡时间自动按最慢一组计算，随后继续保持规定的稳态时长。初始升级失败仍计入握手指标。
 
+广播审计同时检查已确认消息是否投到错误房间。run-capacity 的每阶段还强制验证全部正常连接从 CONNECTED 至关闭的连续时长。独立复核可传入 `audit-broadcast.py --minimum-hold-seconds 1800 --expected-receivers 80 --expected-publishers 10 --continuity-output <result.json> <publisher.log> <receiver.log>`，连接重连不能拼接为一个连续通过。
+
 空闲时执行 `node load-tests/room-subscription-lifecycle.mjs <private-fixture.json>`，要求房间起初没有观众。工具经真实 Ticket 加入一个连接，核对只有一个节点订阅、全局频道无订阅，重新加入后延迟退订被取消，末连接离开后频道和 Presence 清零。
 
 ## 阶梯、稳态与结论

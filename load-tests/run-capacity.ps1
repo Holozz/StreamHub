@@ -84,7 +84,7 @@ function Invoke-Load([int]$Amount,[string]$Phase,[int]$Seconds) {
         $publisher.WaitForExit(($Seconds+30)*1000) | Out-Null
         if (!$publisher.HasExited -or $publisher.ExitCode -ne 0) {$code=1}
         if ($slowProcess -and $slowProcess.HasExited -and $slowProcess.ExitCode -ne 0) {$code=1}
-        & python (Join-Path $PSScriptRoot 'audit-broadcast.py') $publisherAudit $receiverAudit > (Join-Path $out "$run-$Phase-$Amount-audit.jsonl")
+        & python (Join-Path $PSScriptRoot 'audit-broadcast.py') --minimum-hold-seconds $Seconds --expected-receivers $normal --expected-publishers $publishers --continuity-output (Join-Path $out "$run-$Phase-$Amount-continuity.json") $publisherAudit $receiverAudit > (Join-Path $out "$run-$Phase-$Amount-audit.jsonl")
         if ($LASTEXITCODE -ne 0) {$code=1}
         return $code
     } finally {
