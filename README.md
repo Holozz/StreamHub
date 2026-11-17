@@ -65,9 +65,10 @@ StreamHub/
 ├── streamhub-gateway-support/ # 网关鉴权、限流、CORS、TraceId 和客户端配置
 ├── database-migrations/       # Flyway 数据库迁移
 ├── frontend/                  # Vue 3 前端
-├── infra/                     # RocketMQ、Prometheus、Grafana 配置
-├── load-tests/                # k6 压测脚本
-├── docker-compose.ha.yml      # 应用层多实例 Compose overlay
+├── infra/                     # 基础设施配置和 HA 演练脚本
+├── load-tests/                # 压测、故障探针和对账工具
+├── docker-compose.yml        # 默认本地环境
+├── docker-compose.*.yml      # 多实例、容量验证与监控配置
 └── docs/                      # 架构、时序、一致性、生产化和面试资料
 ~~~
 ## 二、所用技术
@@ -102,7 +103,7 @@ WebSocket 连接只保存在当前 Live 节点的内存注册表中。弹幕处�
 
 1. 客户端发送弹幕后，Live 节点先写入 MySQL chat_message。
 2. 数据落库成功后，通过 Redis Pub/Sub 发布包含 eventId 和 sourceNodeId 的房间事件。
-3. 每个 Live 节点订阅事件，只向自己持有的 WebSocket 连接广播，因此可以横向扩容。
+3. 默认按房间订阅。Live 节点在首个本地连接加入前确认订阅就绪，末连接离开后延迟退订，只向本节点对应房间的连接广播。
 4. Redis Pub/Sub 只负责在线广播，不承担历史存储；客户端重连后通过 afterId 从 MySQL 补偿遗漏弹幕。
 
 这样即使实时广播失败，已经落库的弹幕仍然可查询；当房间广播速率触顶时，也只是丢弃实时广播，不丢失历史记录。
@@ -120,7 +121,7 @@ WebSocket 连接只保存在当前 Live 节点的内存注册表中。弹幕处�
 
 客户端每 20 秒发送一次心跳，45 秒未收到 ACK 时主动重连；服务端每 15 秒扫描一次，关闭 75 秒没有心跳的连接。Redis Presence 有效期默认为 90 秒，相关 Key 的过期时间为 180 秒，因此异常退出后遗留的房间和连接 Key 最终会自动回收。
 
-Redis 不可用时，已建立的 WebSocket 连接仍可工作，在线人数退化为当前 Live 节点的本地去重人数，房间事件退化为本节点广播；跨节点实时广播需要等待 Redis 恢复，历史弹幕仍可从 MySQL 补偿。
+Redis 不可用时，已建立的 WebSocket 连接仍可心跳，在线人数退化为本地去重统计。默认限流模式下，新弹幕与交易会被拒绝，已落库的弹幕仍可从历史接口补偿。已提交的房间事件在发布失败时可向本节点广播。
 
 ### 4. 虚拟礼物的幂等与最终一致性
 
@@ -136,7 +137,7 @@ Redis 不可用时，已建立的 WebSocket 连接仍可工作，在线人数退
 
 ### 5. 秒杀的原子预扣与异步削峰
 
-秒杀请求先从 MySQL 查询活动并校验状态、活动时间和用户已有订单，再使用 Redis Lua 脚本原子完成库存扣减和用户占位。预扣成功后在同一个 MySQL 事务中创建 PENDING 订单以及 CREATE、延迟 CLOSE Outbox 事件，由 RocketMQ 消费者异步处理订单和超时关闭。
+秒杀请求校验活动状态、时间和用户已有订单，再使用 Redis Lua 原子预扣库存并登记用户。同一个 MySQL 事务条件更新 `reserved_count`、创建 PENDING 订单并写入 CREATE 和延迟 CLOSE Outbox。RocketMQ 消费者推进订单终态，CLOSE 只释放仍为 PENDING 的订单占用。
 
 活动库存使用 `activity:{activityId}:stock`，用户占位使用 `activity:{activityId}:users`。花括号是实际 Redis Hash Tag，使两个 Key 在 Redis Cluster 下落入同一个 Slot，避免多 Key Lua 出现 `CROSSSLOT`；这只代表 Key 设计兼容 Cluster，不代表当前环境已经部署 Redis Cluster。
 
@@ -179,7 +180,7 @@ Prometheus/Grafana 默认启用，用于指标、容量和告警；MQ 告警规�
 | 为什么 WebSocket 不直接连接 Live 服务？ | 独立网关可以单独扩容连接层，集中处理鉴权和入口治理，业务节点只处理房间事件。 |
 | Redis 挂了会怎样？ | 已建立的 WebSocket 连接仍可使用，同节点事件降级为本地广播；跨节点 Pub/Sub 广播失效，在线人数退化为当前 Live 节点的本地去重人数。已落 MySQL 的弹幕可通过历史接口补偿，依赖 Redis Lua 的秒杀预扣不可用。 |
 | MQ 重复投递怎么办？ | 订单号、钱包流水业务号和 MySQL 唯一索引共同构成幂等边界。 |
-| 如何防止秒杀超卖？ | Redis Lua 原子预扣负责入口并发控制，MySQL 唯一索引负责最终落库，后台对账负责修复异常。 |
+| 如何防止秒杀超卖？ | Redis Lua 预扣，MySQL 条件更新限制权威预占数，唯一索引限制同一用户在同一活动只能有一笔订单。后台对账修复 Redis 派生数据。 |
 | 如何定位慢请求？ | 用 traceId 关联网关与服务日志，结合 Actuator/Prometheus 的 p95、JVM、连接池、Redis、MQ 和慢 SQL 指标。 |
 | 为什么没有默认引入 Sentinel？ | 当前 Redis 已承担分布式限流，Gateway 使用 Redis RequestRateLimiter 和 Resilience4j，避免同时维护两套路由规则；需要 Sentinel Dashboard、集群流控或 Sentinel 生态时再引入。 |
 | 能否直接宣称百万并发？ | 不能。需要区分 CDN 观看规模、WebSocket 连接数、业务 QPS、实例数量和实际压测条件。 |
@@ -197,11 +198,11 @@ Prometheus/Grafana 默认启用，用于指标、容量和告警；MQ 告警规�
 在项目根目录执行：
 
 ~~~powershell
-Copy-Item .env.example .env
-docker compose up -d --build
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
+docker compose up -d --build --wait
 ~~~
 
-Compose 会启动 MySQL、Redis、RocketMQ、Nacos、SRS、五个 Java 服务、前端、Prometheus 和 Grafana。首次启动需要构建镜像并下载 Maven/npm 依赖，耗时可能较长。
+默认读取 `docker-compose.yml`，启动 MySQL、Redis、RocketMQ、Nacos、SRS、MinIO、五个 Java 服务、前端、Prometheus 和 Grafana。首次启动需要构建镜像并下载 Maven/npm 依赖，耗时可能较长。已有可用镜像时可用 `docker compose up -d --no-build --wait` 复用镜像。
 
 基础 Compose 适合单机开发和功能验证。需要验证应用层多实例时，使用 HA overlay：
 
@@ -212,7 +213,7 @@ docker compose -f docker-compose.yml -f docker-compose.ha.yml up -d `
   --scale live-service=2
 ~~~
 
-该 overlay 只移除业务服务的宿主机端口映射并启用服务发现，不会自动消除 MySQL、Redis、RocketMQ、Nacos 和 SRS 的单点问题。当前 Redis 是单节点 Redis 7.4 + AOF + 持久化卷，不是 Sentinel 或 Cluster 高可用部署；完整说明见[生产化部署补强](docs/production-hardening.md)。
+该 overlay 移除三个扩容服务的宿主机端口映射，应用继续使用基础 Compose 中的服务发现和单节点依赖。各编排文件的组合见[部署说明](docs/production-hardening.md)，包括独立 HA 基础设施、压测和监控配置。
 
 检查容器状态：
 
@@ -236,6 +237,7 @@ docker compose logs -f gateway-service live-service realtime-gateway
 | http://localhost:8848/nacos | Nacos 控制台 |
 | http://localhost:9090 | Prometheus |
 | http://localhost:3000 | Grafana，默认账号 admin，密码 streamhub-admin |
+| http://localhost:19001 | MinIO 控制台，S3 API 使用 19000 |
 | localhost:13306 | MySQL 宿主机端口 |
 | localhost:6379 | Redis |
 | localhost:9876 | RocketMQ NameServer |
@@ -260,7 +262,8 @@ Invoke-RestMethod http://localhost:8088/api/v1/gifts
 注册并登录一个测试用户：
 
 ~~~powershell
-$body = @{ username = 'demo001'; nickname = 'Demo'; password = 'password123' } | ConvertTo-Json
+$username = 'demo-' + [guid]::NewGuid().ToString('N').Substring(0, 8)
+$body = @{ username = $username; nickname = 'Demo'; password = 'password123' } | ConvertTo-Json
 $login = Invoke-RestMethod http://localhost:8088/api/v1/auth/register -Method Post -ContentType 'application/json' -Body $body
 $token = $login.data.accessToken
 $headers = @{ Authorization = "Bearer $token" }
@@ -315,12 +318,18 @@ npm run dev
 
 ~~~powershell
 cd frontend
+npm ci
 npm run typecheck
 npm run lint
 npm run test
-npm run test:e2e
 npm run build
+npx playwright install chromium webkit
+$env:E2E_START_WEB = 'true'
+npm run test:e2e
+Remove-Item Env:E2E_START_WEB
 ~~~
+
+设置 `E2E_START_WEB=true` 时 Playwright 使用 Vite。测试已启动的 Compose 前端时省略该设置，默认访问 `http://localhost:8089`，也可设置 `WEB_BASE_URL`。
 
 后端和全工程校验：
 
@@ -329,13 +338,13 @@ cd ..
 mvn -B verify
 ~~~
 
-Live 服务还包含基于 Testcontainers 和 Redis 7.4 的集成测试，覆盖 Presence Lua、多节点连接隔离、连接回收和 Key TTL；Cluster Slot 单元测试同时验证在线状态与活动库存的多 Key 是否落在同一 Slot：
+Live 服务的 Testcontainers 测试覆盖 Redis Presence、限流和频道迁移，以及 MySQL 库存一致性、迁移回滚契约和 Outbox 恢复。Windows 可从仓库根目录运行集成门禁：
 
 ~~~powershell
-mvn -pl live-service test
+./scripts/test-docker.ps1
 ~~~
 
-运行真实 Redis 集成测试需要 Docker daemon。Docker 未启动时，这两条容器测试会自动跳过，因此应检查 Maven 结果中的 `Skipped` 数量，不能只根据 `BUILD SUCCESS` 判断集成测试已经执行。
+容器集成测试需要可访问的 Docker 引擎。普通 Maven 测试在 Docker 不可用时可能跳过这些用例，请检查报告中的 `Skipped` 数量。
 
 ### 6. 停止服务
 
@@ -352,7 +361,8 @@ Compose 使用命名卷持久化 MySQL、Redis、RocketMQ、Nacos、MinIO、Prom
 - [一致性与幂等](docs/consistency.md)：订单状态、库存、流水和补偿策略。
 - [面试讲解提纲](docs/interview-preparation.md)：一分钟介绍、核心亮点和常见追问。
 - [故障演练](docs/fault-drills.md)：Redis、RocketMQ、Live 节点和对账任务的演练方式。
-- [性能基线](docs/performance-baseline.md)：压测与故障演练结果记录。
+- [性能基线](docs/performance-baseline.md)：现行压测入口和早期基线。
+- [验收与证据索引](docs/acceptance-status-2026-11-04.md)：稳态容量、故障恢复、回滚演练与待验收范围。
 - [生产化部署补强](docs/production-hardening.md)：多实例、超时预算、限流熔断和可选 SkyWalking 配置。
 - [k6 压测说明](load-tests/README.md)：秒杀和 WebSocket 压测命令。
 

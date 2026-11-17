@@ -23,6 +23,6 @@
 | 故障后业务握手定位 | User 故障证实 1013 被网关改写，修复 4001 并验证恢复，新增固定原因指标 | 控制例通过；历史 15 次失败原因未证实 |
 | 各批初始基线和前后性能对比 | 失败/复测报告，固定资源快照，库存修复前后同档结果 | 已有运行证据；最初改动前完整五场景基线缺失 |
 
-正式报告包括[长连接](capacity-2026-11-03.md)、[送礼](trade-capacity-2026-11-03.md)、[秒杀](seckill-capacity-2026-11-04.md)、[混合](mixed-capacity-2026-11-04.md)、[迁移契约](migration-rollback-2026-11-04.md)及[最新进度](goal-progress-2026-11-04.md)。生产执行顺序见[切换手册](production-cutover.md)。
+正式报告包括[长连接](capacity-2026-11-03.md)、[送礼](trade-capacity-2026-11-03.md)、[秒杀](seckill-capacity-2026-11-04.md)、[混合](mixed-capacity-2026-11-04.md)、[多房间](multiroom-capacity-2026-11-04.md)和[迁移回滚](migration-rollback-2026-11-04.md)。历次运行见[验收过程](goal-progress-2026-11-04.md)，生产执行顺序见[切换手册](production-cutover.md)。
 
 本机 Docker 长跑中发生过引擎失联，原因待查。运行目录备份和业务卷均已保留。资源竞争、实例缺失或切换中断影响的压力轮保持失败状态。外部验收需要真实部署目标、私网连通、故障域分布和可恢复备份。

@@ -1,12 +1,15 @@
 # StreamHub 压测基线
 
-这份文档记录可重复的压测条件和结果。每次测试都应固定代码提交、依赖版本、Java 参数、压测机配置和 Docker 资源限制。
+本文保留 2026 年 9 月的早期基线。通过网关运行的 30 分钟稳态、混合流量、多房间和故障验收结果见[验收索引](acceptance-status-2026-11-04.md)。
 
 ## 当前脚本
 
-- 秒杀：`load-tests/k6/seckill.js`
+- HTTP 和交易：`load-tests/k6/http.js`
 - WebSocket：`load-tests/k6/websocket.js`
+- 分阶段编排和混合负载：`load-tests/run-capacity.ps1`、`load-tests/run-mixed.py`
 - 指标：Prometheus `http://localhost:9090`，Grafana `http://localhost:3000`
+
+运行参数、真实账号和订单对账步骤见[容量验证手册](../load-tests/README.md)。
 
 ## 结果记录
 

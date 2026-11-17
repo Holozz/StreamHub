@@ -47,7 +47,7 @@ $env:ROOM_IDS='1'
 ./load-tests/run-capacity.ps1 -Scenario websocket -Start 100 -Steps 8
 ```
 
-先按正常接收端 6/s、发布端 1/s、慢客户端 1/s 渐进建连，避免把握手瞬时限流误当作长连接容量；建连完成后再保持该档完整稳态时长。每档总连接数包含约 80% 正常接收者、10% 发布者、10% 慢客户端；发布端默认每秒一条，增加连接的同时增加消息负载。每个发布者使用独立账号。慢客户端真正暂停 TCP 读取，但仍发送心跳；由服务端背压保护关闭，随后退避重连。此脚本依赖 ws 的底层 socket，升级 ws 后需复核。
+每档总连接数包含约 80% 正常接收者、10% 发布者、10% 慢客户端。每个发布者使用独立账号，默认每秒发一条弹幕。慢客户端暂停 TCP 读取，但仍发送心跳，遇到服务端背压保护关闭时退避重连。此脚本依赖 ws 的底层 socket，升级 ws 后需复核。
 
 长连接默认保持 30 分钟，20 秒心跳，不收到 ACK 就退出的旧脚本已替换。正常接收者用广播发送时间计算延迟；跨机需要 NTP，记录 CLOCK_OFFSET_MS、CLOCK_UNCERTAINTY_MS。若时钟误差接近 300ms 阈值，延迟结果无效；发布接收端时间必须先校准。
 
@@ -124,11 +124,16 @@ prepare-fixtures.py 新增 --stock、--activities、--fund-amount、--account-de
 结束后用 `python load-tests/check-seckill-settlement.py --fixture load-tests/results/<fixture>.json --run <exact-run-prefix>` 核对客户端确认/找回数、数据库 SUCCESS、每笔两个 SENT Outbox 事件、预占数、Redis 剩余库存和买家数。可重复指定 --summary 供手工单阶段探针使用。它不计算秒杀钱包扣款（现有演示不扣款），也不自动批准容量。
 
 `node load-tests/admission-user-outage.mjs` 用真实 Ticket 进行依赖关闭码负例：仅停止隔离本机 User 服务，要求两次业务握手都未注册、客户端收到 4001、user_unavailable 增量为 2；finally 恢复 User 并确认业务握手恢复。不要与正常负载混跑，结果写入 results/admission-user-outage.json，失败也保留。
-# 同房间混合负载
+
+## 同房间混合负载
 
 `python load-tests/run-mixed.py --gift-fixture <ignored-gift.json> --seckill-fixture <ignored-seckill.json> --activity <warm-id> <steady-id> --resources "<实例数、JVM、池、限流和机器资源>"` 同时运行两个 HTTP 到达率进程、弹幕发布与接收进程及暂停 TCP 读取的慢客户端。默认每种交易 5 次/秒、80 正常接收端、10 发布端、10 慢客户端；可用 `--smoke` 跑 30 秒预热和 60 秒确认。两个活动必须未使用且属于同一秒杀数据集，送礼 fixture 必须使用同一个房间和对应主播，送礼账号预充值并与其他写入隔离。
 
 本机可使用 `prepare-mixed-fixtures.py --funded-fixture <funded.json> --seckill-fixture <bulk.json> --gift-output <mixed-gift.json> --seckill-output <mixed-buy.json> --stock 9200 --activities 4` 在秒杀房间新建两组活动，供短验证和正式验收分别使用。输出和输入均在忽略目录；复用已充值账号，禁止让主播或秒杀用户同时作为送礼账户。失败时保留已创建活动 ID，修复后使用新的输出路径。
+
+复现[已验收的混合负载点](../docs/mixed-capacity-2026-11-04.md)时，传入 `--gift-rate 5 --seckill-rate 3`。正式运行要求实际 HTTP 调度与全部正常连接的 CONNECTED 区间重叠至少 5 分钟（预热）和 30 分钟（稳态）。历史查询使用独立 VU，每 30～40 秒重叠查询最近 100 条并单独统计。慢客户端都应完成升级，关闭和重连单独记录。各子进程应正常结束，广播审计应无应送达缺失。
+
+运行前用 `check-gift-settlement.py --fixture ... --baseline ... --capture` 保存钱包基线。运行后用同一 fixture 对账，送礼指定 `--run <UTC>-mixed-gift`，秒杀使用 `check-seckill-settlement.py --run <UTC>-mixed-seckill`。使用驱动器打印的 UTC run ID 查找忽略目录中的汇总，并保留资源与积压证据。
 
 ## MySQL 在途订单故障
 
@@ -137,5 +142,3 @@ prepare-fixtures.py 新增 --stock、--activities、--fund-amount、--account-de
 ## 旧二进制回退
 
 从本地 Git `01359bd` 导出到忽略的 `.tools/rollback-01359bd`，在该目录执行 `mvn -o -pl live-service -am -DskipTests package`。保留当前工作区的新 Live JAR，执行 `python load-tests/binary-rollback.py --old-jar .tools/rollback-01359bd/live-service/target/live-service-0.1.0-SNAPSHOT.jar`。脚本在现有本地 HA MySQL 中新建随机 schema 和专属账号，另外启动隔离 Redis，并使用独立 MQ 主题和组，通过仅绑定 loopback 的服务端口验证实际升级、回退和维护后重升。测试 schema、结果及私有环境文件保留在本机，临时应用/Redis 容器退出后清理。受内存限制时先暂停演练副本，结束后恢复。
-
-正式运行核对实际 HTTP 调度与全部正常连接的 CONNECTED 区间重叠至少 5/30 分钟。历史查询使用独立 VU，每 30～40 秒从最近 100 条重叠拉取并独立统计成功率，使 HTTP 等待与弹幕接收保持并行。慢客户端必须全部完成升级，允许被服务器关闭并重连；其数量单独报告。所有子进程均须正常结束，且独立广播审计不得有应送达缺失。UTC run ID 打印后写入忽略目录，含 fixture 哈希和各阶段结果，不输出令牌。脚本只核验负载和广播；运行前用 `check-gift-settlement.py --fixture ... --baseline ... --capture` 保存钱包基线，运行后用同一 fixture 对账，`--run <UTC>-mixed-gift`；秒杀使用 `check-seckill-settlement.py --run <UTC>-mixed-seckill`，并把资源与积压证据单独纳入报告。

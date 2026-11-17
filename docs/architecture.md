@@ -32,7 +32,7 @@ Java 服务只负责控制面、互动消息和交易业务。观看规模的扩
 | User | 8082 | 用户资料、关注关系 |
 | Live | 8083 | 直播间、弹幕、在线人数、礼物、钱包和活动 |
 | API Gateway | 8088 | HTTP 路由、服务发现、统一 Token 鉴权 |
-| Realtime Gateway | 8090 | WebSocket 长连接代理和 Token 鉴权 |
+| Realtime Gateway | 8090 | 消费一次性 Ticket 或校验 Bearer Token，代理 WebSocket 并注入可信身份 |
 | SRS | 1935/1985/8080 | RTMP 推流、HTTP-FLV/HLS 播放和管理 |
 
 目前 Live 服务包含 Chat、Gift/Wallet 和 Activity 领域代码，网关已经按边界路由，后续可以在不改变外部 API 的情况下继续拆分。
@@ -47,11 +47,14 @@ Java 服务只负责控制面、互动消息和交易业务。观看规模的扩
 | live:room:&lt;roomId&gt;:rank:income | ZSet | 主播收益榜 |
 | activity:{activityId}:stock | String | 活动库存 |
 | activity:{activityId}:users | Set | 一人一单校验 |
+| activity:{activityId}:reservations | Hash | 记录预占归属令牌和创建时间 |
+| activity:{activityId}:epoch | String | 库存重建版本 |
+| activity:{activityId}:recovering | String | 库存重建期间的保护标记 |
 | live:room:&lt;roomId&gt;:broadcast:rate | String | 普通弹幕秒级广播保护 |
 | moderation:sensitive-words | Set | 活跃敏感词缓存 |
 | streamhub:auth:ws-ticket:&lt;sha256&gt; | String | 短时一次性 WebSocket Ticket |
 | streamhub:lock:reconciliation | String | 多实例对账任务锁 |
-| configured channel | Pub/Sub | Chat、Gift、Activity 实时事件 |
+| live:room:events:{roomId} | Pub/Sub | 默认房间频道，承载 Chat、Gift、Activity 实时事件 |
 
 表中在线状态和活动 Key 的花括号是 Key 的实际组成部分，不只是文档占位符。这样同一房间或同一活动的多 Key Lua 操作在 Redis Cluster 中会落到同一个 Hash Slot。
 
@@ -59,7 +62,7 @@ Java 服务只负责控制面、互动消息和交易业务。观看规模的扩
 
 Redis Pub/Sub 只负责在线广播。断线客户端必须用 MySQL 历史弹幕接口补偿，不能把 Pub/Sub 当作唯一消息存储。
 
-本地 Compose 使用单节点 Redis 7.4、AOF 和持久化卷，满足开发与故障演练，但不构成高可用部署。生产环境应优先使用托管 Redis 或主从 Sentinel；只有容量和吞吐需要分片时再使用 Redis Cluster。
+本地 Compose 使用单节点 Redis 7.4、AOF 和持久化卷。独立 HA 编排使用 Redis Sentinel。业务双令牌桶可能同时操作不同 Hash Slot 的 Key，部署 Redis Cluster 前需要调整并验证限流脚本。
 
 ## 观测指标
 

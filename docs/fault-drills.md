@@ -44,7 +44,7 @@ streamhub_mq_deadletter_new
 streamhub_mq_consume_total
 ~~~
 
-运营接口需要 OPERATOR 权限：
+运营接口需要 OPERATOR 或 ADMIN 权限：
 
 ~~~text
 GET  /api/v1/ops/mq/dead-letters?status=NEW
@@ -69,9 +69,9 @@ POST /api/v1/ops/mq/outbox/{id}/retry
 
 1. 连接一个已建立的 WebSocket，发送一条弹幕并记录消息 ID。
 2. 执行 docker compose stop redis。
-3. 观察应用日志和 /actuator/metrics。弹幕历史应以 MySQL 为准；实时广播可能进入 local fallback。
+3. 保持已建连接并确认仍收到 HEARTBEAT_ACK。在默认保护模式下发送另一条弹幕，确认收到 UNAVAILABLE，并记录新增交易的 HTTP 503。
 4. 执行 docker compose start redis，等待连接恢复。
-5. 重连 WebSocket，使用 afterId 拉取故障期间的消息，核对是否补偿完整。
+5. 用新 Ticket 重连，从故障前的游标拉取历史。确认已落库但可能漏收的消息可补偿，被拒绝的新弹幕没有写入历史。
 6. 对活动抢购单独记录 Redis 错误响应；恢复后重试同一个 clientOrderNo，核对最终只存在一条业务订单。
 
 ## 服务重启和 WebSocket 节点摘除
@@ -128,4 +128,4 @@ ORDER BY id;
 遗留问题：
 ~~~
 
-真实压测和故障演练结果写入 performance-baseline.md。当前已记录秒杀、WebSocket、Redis 派生数据修复、Live 节点重启和 RocketMQ 中断恢复结果；Redis 完全不可用时的实时广播降级仍建议在独立环境重复验证，避免影响本地持久化数据。
+活跃 WebSocket 下的 Redis Sentinel 切换、业务拒绝和历史补偿见[故障补偿记录](memory-recovery-2026-11-03.md)。完整验收结果见[证据索引](acceptance-status-2026-11-04.md)。

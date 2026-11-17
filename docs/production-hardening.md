@@ -2,7 +2,19 @@
 
 ## 多实例部署
 
-基础 Compose 文件保留了本地调试端口。生产或本地多实例验证可使用 overlay：
+以下组合中的覆盖文件通过多个 `-f` 参数按表中顺序传给 Compose。
+
+| 场景 | 文件顺序 |
+| --- | --- |
+| 本地启动网站 | `docker-compose.yml` |
+| 只扩容 API Gateway、Realtime Gateway 和 Live | `docker-compose.yml` → `docker-compose.ha.yml` |
+| 独立 HA 基础设施 | 通过 [HA 脚本](../infra/ha/README.md) 启动 `docker-compose.infra-ha.yml`，低内存演练追加 `docker-compose.verify-infra.yml` |
+| 应用连接独立 HA 基础设施 | `docker-compose.yml` → `docker-compose.apps-ha.yml`，先启动上一行的基础设施 |
+| 固定容量验证资源 | 在选定的应用组合后追加 `docker-compose.capacity.yml` |
+| 复用本地构建产物 | 在应用组合后追加 `docker-compose.verify.yml`，使用 `--no-build` |
+| 增加基础设施采集 | 在应用组合后追加 `docker-compose.observability.yml` |
+
+基础 Compose 文件保留了本地调试端口。本地应用多实例验证可使用以下组合：
 
 ```powershell
 docker compose -f docker-compose.yml -f docker-compose.ha.yml up -d `
@@ -11,7 +23,7 @@ docker compose -f docker-compose.yml -f docker-compose.ha.yml up -d `
   --scale live-service=2
 ```
 
-`docker-compose.ha.yml` 会移除业务服务的宿主机端口映射，让前端 Nginx 通过 Docker DNS 访问服务名。Nginx 已启用 Docker 内置 DNS 的运行时解析，服务扩容后新请求可以重新解析到可用实例；已有 WebSocket 连接仍固定在原实例，节点摘除时由客户端重连。
+`docker-compose.ha.yml` 移除这三个扩容服务的宿主机端口映射。前端 Nginx 通过 Docker DNS 解析两个网关的服务名。新请求可以解析到可用实例，已有 WebSocket 连接固定在原实例，节点摘除时由客户端重连。
 
 `STREAMHUB_NODE_ID` 现在是可读的实例基础名，进程启动时会自动追加随机 boot UUID，最终形成 `nodeId:bootId`。因此多个副本即使共享基础名，连接 member 也不会冲突；在编排平台中仍建议注入 Pod/Task 名称，方便日志和 Redis 数据排障。
 
@@ -21,11 +33,17 @@ Compose 默认基础名为 `compose-live`，未配置时应用会优先使用容
 
 ## SkyWalking
 
-镜像支持通过 `SKYWALKING_AGENT_PATH` 注入 Java Agent，不设置时保持原有启动方式：
+Java 镜像读取容器内的 `SKYWALKING_AGENT_PATH`。在部署环境中为每个要采集的 Java 服务配置 Agent 挂载和环境变量。下面是可叠加到 Compose 的单服务示例：
 
-```powershell
-$env:SKYWALKING_AGENT_PATH='/opt/skywalking/skywalking-agent.jar'
-docker compose up -d
+```yaml
+services:
+  live-service:
+    volumes:
+      - ./skywalking-agent:/opt/skywalking:ro
+    environment:
+      SKYWALKING_AGENT_PATH: /opt/skywalking/skywalking-agent.jar
+      SW_AGENT_NAME: streamhub-live
+      SW_AGENT_COLLECTOR_BACKEND_SERVICES: oap:11800
 ```
 
 Agent JAR 和 Collector 地址由部署环境提供。通常还需要设置：

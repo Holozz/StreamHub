@@ -9,7 +9,7 @@ MySQL 是业务事实来源，Redis 是热点状态和派生数据，RocketMQ �
 | 钱包余额和流水 | MySQL | 以唯一业务号重放或人工对账 |
 | 礼物订单 | MySQL + Outbox + RocketMQ | 订单与 Outbox 同事务提交，投递和消费均可重试 |
 | 活动订单 | MySQL + Outbox + RocketMQ | CREATE/CLOSE 可靠投递，失败时回补 Redis 库存 |
-| 活动预扣库存 | Redis | 以订单状态和活动库存对账并回补 |
+| 活动库存 | MySQL 的 stock 和 reserved_count | Redis 库存及买家集合按权威数据重建 |
 | 榜单 | Redis ZSet | 从成功订单重建 |
 | 在线人数 | Redis 两层 ZSet | 连接心跳过期清理，Redis 故障时退化为本节点去重用户数 |
 | 实时弹幕 | Redis Pub/Sub | 从 MySQL afterId 补偿 |
@@ -25,10 +25,10 @@ MySQL 是业务事实来源，Redis 是热点状态和派生数据，RocketMQ �
 ## 活动订单处理
 
 1. Lua 脚本在 Redis 中原子完成活动状态、库存和用户占位。
-2. API 在订单事务中写入 CREATE 与延迟 CLOSE Outbox 事件，后台投递器再发送 RocketMQ；消费者使用 MySQL 唯一键和条件状态更新保持幂等。
+2. API 在同一个 MySQL 事务中条件增加 reserved_count、创建 PENDING 订单并写入 CREATE 与延迟 CLOSE Outbox 事件。后台投递器将事件发给 RocketMQ。
 3. CREATE 消费失败返回 RocketMQ 重试；超过重试上限后，需要按订单和 Redis 预扣记录执行补偿。
-4. 延迟消息发送 CLOSE|orderNo。订单仍为待处理或待支付时关闭并回补库存，已成功的订单不回补。
-5. 对账时比较活动总库存、Redis 剩余库存、成功/关闭订单数量和异常占位用户。
+4. CREATE 将 PENDING 推进到 SUCCESS。延迟 CLOSE 只关闭仍为 PENDING 的订单，并在同一事务释放 MySQL 预占，提交后再尝试回补 Redis。
+5. 对账在活动行锁内比较 Redis 剩余库存和买家集合。健康数据保留原版本，确认偏差时才在恢复保护下重建。
 
 当前实现已经提供事务 Outbox、生产重试、消费重试、延迟关闭、死信持久化、人工重放/忽略和定时对账。Outbox 使用事件唯一键避免重复创建，多实例投递器通过条件更新竞争事件；发送结果不确定时允许重复投递，由订单状态和业务唯一键消除副作用。消费重试耗尽后，RocketMQ 死信由独立消费者写入 `mq_dead_letter`，运营操作与审计日志在同一事务中提交。
 
@@ -47,7 +47,7 @@ Prometheus 暴露 Consumer Group lag、Outbox 待投递数/失败数/最老年�
 
 ## 弹幕补偿
 
-弹幕先写 chat_message，再通过 Redis Pub/Sub 广播。Redis 故障时，广播服务记录 local fallback；客户端不会把 Pub/Sub 当作历史存储。客户端保存最后一个消息 ID，重连后请求：
+弹幕通过限流和内容校验后写入 chat_message，再通过 Redis Pub/Sub 广播。默认保护模式下，Redis 不可用时新弹幕会在落库前收到 UNAVAILABLE。对已经提交的事件，发布失败可降级为本节点广播。客户端保存最后一个消息 ID，重连后请求：
 
 ~~~text
 GET /api/v1/live/rooms/{roomId}/messages?afterId={lastMessageId}&limit=100
