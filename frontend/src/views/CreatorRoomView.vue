@@ -4,14 +4,17 @@ import { NButton, NFormItem, NInput, NInputNumber, NModal, NSpin, NSpace, NTag }
 import { activityApi, liveApi } from '@/api'
 import { ApiError } from '@/api/client'
 import ActivityPanel from '@/components/ActivityPanel.vue'
+import LiveCopilotPanel from '@/components/LiveCopilotPanel.vue'
 import Icon from '@/components/Icon.vue'
 import StatCard from '@/components/StatCard.vue'
 import VideoPlayer from '@/components/VideoPlayer.vue'
 import { useRoute, useRouter } from 'vue-router'
+import { useAuthStore } from '@/stores/auth'
 import type { Activity, LiveRoom, RoomDashboard } from '@/types/api'
 
 const route = useRoute()
 const router = useRouter()
+const auth = useAuthStore()
 const messageApi = inject<any>('message')
 const room = ref<LiveRoom | null>(null)
 const dashboard = ref<RoomDashboard | null>(null)
@@ -101,6 +104,7 @@ async function startActivity(activity: Activity) {
       <button class="back-link" type="button" @click="router.push('/creator')"><Icon name="arrow-left" :size="16" />我的直播间</button>
       <div class="creator-room-head"><div><p class="eyebrow">ROOM CONTROL / #{{ room.id }}</p><h1>{{ room.title }}</h1><NTag :type="room.status === 'LIVE' ? 'success' : 'default'" round>{{ room.status }}</NTag></div><NSpace><NButton v-if="room.status === 'LIVE' && room.pushUrl" secondary @click="copy(room.pushUrl)">复制推流地址</NButton><NButton :type="room.status === 'LIVE' ? 'error' : 'primary'" :loading="busy" @click="toggleRoom">{{ room.status === 'LIVE' ? '结束直播' : '开始直播' }}</NButton></NSpace></div>
       <div class="two-column creator-layout"><section><VideoPlayer :webrtc-url="room.status === 'LIVE' ? room.webrtcPlaybackUrl : null" :flv-url="room.status === 'LIVE' ? room.playbackUrl : null" :title="room.title" /><div v-if="room.pushUrl" class="push-tip surface"><strong>OBS 推流地址</strong><span class="mono">{{ room.pushUrl }}</span><span>启动直播仅开启推流通道；请在 OBS 中开始推流，画面出现后观众才能观看。</span><NButton text size="small" @click="copy(room.pushUrl)">复制</NButton></div></section><aside class="metric-stack"><StatCard label="当前在线" :value="dashboard?.onlineCount ?? room.onlineCount" accent="cyan" /><StatCard label="礼物收入" :value="dashboard?.giftAmount ?? 0" accent="pink" /><StatCard label="礼物订单" :value="dashboard?.giftOrderCount ?? 0" accent="purple" /><StatCard label="弹幕数量" :value="dashboard?.chatMessageCount ?? 0" accent="green" /></aside></div>
+      <LiveCopilotPanel v-if="room.anchorId === auth.userId" :key="room.id" :room-id="room.id" :room-status="room.status" />
       <div class="section-heading"><div><p class="eyebrow">ROOM ACTIVITIES</p><h2>活动管理</h2><p>创建限时活动，和观众一起提升房间热度。</p></div><NButton type="primary" secondary @click="showActivity = true">新建活动</NButton></div>
       <div v-if="!activities.length" class="empty-state surface">还没有活动，创建一个限时活动吧。</div>
       <div v-else class="activity-admin-list"><div v-for="activity in activities" :key="activity.id" class="activity-admin surface"><ActivityPanel :activity="activity" readonly /><div class="activity-admin-actions"><NButton v-if="activity.status === 'DRAFT'" type="primary" size="small" @click="startActivity(activity)">启动活动</NButton><span class="muted">状态：{{ activity.status }}</span></div></div></div>

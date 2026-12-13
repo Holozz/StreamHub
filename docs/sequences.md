@@ -1,5 +1,35 @@
 # StreamHub 时序图
 
+## 主播助手追问
+
+```mermaid
+sequenceDiagram
+    participant UI as 主播控制台
+    participant G as API Gateway
+    participant L as Live Service
+    participant C as LiveCopilot
+    participant R as Redis
+    C->>L: 后台按授权场次拉取弹幕
+    C->>C: 更新事件和统计窗口
+    UI->>G: 查询本房间最近场次
+    G->>L: 传递已核验用户 ID
+    L-->>UI: 经网关返回场次编号
+    UI->>G: 携带房间、场次和会话标识提问
+    G->>C: POST /api/v1/live/chat
+    C->>C: 调用鉴权服务确认登录
+    C->>L: 请求本轮授权范围
+    opt 需要历史指代
+        C->>R: 读取同一房主和场次的近期交互
+    end
+    C->>C: 检索原文或执行统计
+    C->>L: 返回前复核权限
+    C->>C: 复核证据修订和统计版本
+    opt 获得有效的单场结果
+        C->>R: 写入本轮并更新过期时间
+    end
+    C-->>UI: 经网关返回答案和引用
+```
+
 ## WebSocket 弹幕和跨节点广播
 
 ~~~mermaid

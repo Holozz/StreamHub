@@ -2,7 +2,7 @@
 
 ## 统一约定
 
-HTTP 响应统一为：
+StreamHub 业务接口默认使用以下响应结构。直播助手的两条对话路由直接返回 LiveCopilot 的 JSON 或 SSE，详见[主播助手](#主播助手)。
 
 ~~~json
 {
@@ -24,6 +24,30 @@ Authorization: Bearer <accessToken>
 网关会调用 Auth 服务校验 Token，并把可信用户写入 X-User-Id。直接访问业务服务排查问题时，可以使用 X-User-Id，这个方式不应暴露到公网。
 
 常见业务错误码包括 COMMON-400、COMMON-401、COMMON-403、COMMON-404 和 COMMON-500。排查失败时可用响应中的 traceId 查询日志。
+
+## 主播助手
+
+以下接口通过 API Gateway 访问，携带已登录用户的 Bearer Token。房间需在白名单内，调用者需为房主。
+
+| 方法 | 路径 | 响应 |
+| --- | --- | --- |
+| GET | `/api/v1/live/rooms/{roomId}/copilot/session` | Java 标准响应，`data.sessionId` 为最近一次开播的十进制字符串 ID。尚未开播时为空。 |
+| POST | `/api/v1/live/chat` | 直接返回 `LiveResult`。控制台读取 `answer`、`status`、`results` 和 `citations`。 |
+| POST | `/api/v1/live/chat/stream` | 每条 SSE 的 data 为 JSON。读取 `event` 字段，最终结果在 `answer` 事件的 `data` 中。 |
+
+两条 POST 接受相同的请求体。客户端从场次接口取得编号，在同一段对话中复用会话标识。
+
+```json
+{
+  "room_id": "42",
+  "live_session_ids": ["501"],
+  "source_types": ["danmaku"],
+  "conversation_id": "example-chat-1",
+  "message": "分析最近三分钟弹幕话题"
+}
+```
+
+业务状态 `clarify` 要求补充信息，`partial` 表示部分完成，`refused` 表示拒绝。引用中的 `start_ms` 从开播时刻起算。排查 LiveCopilot 请求使用 `trace_id`。内部授权、消息补拉由服务端直连，浏览器仅调用上表接口。[配置说明](copilot.md)
 
 ## Auth 服务
 

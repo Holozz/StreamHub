@@ -32,6 +32,8 @@ class CopilotControllerTest {
                 (5020,4200,'2026-01-01 10:12:00','2026-01-01 10:20:00')
                 """);
         var api = new CopilotController(db, "scope", "sync", "4200");
+        assertThat(api.latestSession(4200, 1700).sessionId()).isEqualTo("5020");
+        assertThatThrownBy(() -> api.latestSession(4200, 1701)).isInstanceOf(BusinessException.class);
         var query = new CopilotController.Query("1700", "4200", List.of("5010"), List.of("danmaku"),
                 Instant.parse("2026-01-01T11:00:00Z"));
         assertThatThrownBy(() -> api.scope(null, query)).isInstanceOf(BusinessException.class);
