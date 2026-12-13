@@ -1,10 +1,15 @@
 # StreamHub
 
-StreamHub 是一个面向高并发场景的直播互动与虚拟礼物平台，采用 Spring Boot 微服务架构实现用户、认证、直播间、弹幕、礼物、钱包和活动等业务能力。
+StreamHub 是一个直播互动平台。观众可以看直播、发弹幕、送虚拟礼物和参加限量活动。主播在同一个控制台管理开播、活动与房间数据，也可以通过 [LiveCopilot](https://github.com/Holozz/LiveCopilot) 查询本场观众反馈、追问话题和准备互动草稿。
 
-项目的核心设计是将“音视频媒体面”和“业务互动面”拆开：SRS 负责推流与播放，Java 服务负责控制面、实时互动和交易业务。项目重点覆盖了多节点 WebSocket 广播、虚拟礼物幂等、秒杀削峰、故障补偿和可观测性等面试中常见的分布式系统问题。
+[启动平台](#四快速开始) · [启用主播助手](docs/copilot.md) · [系统架构](docs/architecture.md) · [API](docs/api.md) · [压测与验证](docs/acceptance-status-2026-11-04.md)
 
-入口层已经包含统一鉴权、CORS、Redis 分布式限流、HTTP 熔断回退、连接池和超时控制；链路追踪默认使用 `X-Trace-Id`，SkyWalking Java Agent 作为可选生产增强能力。
+## 主播如何使用直播助手
+
+进入「创作者中心 → 我的直播间」，打开已获授权的房间。开播后让观众发几条弹幕，在直播助手中输入「分析最近三分钟弹幕话题」。再问「刚才提到的第一个话题是什么？」，用弹幕编号和开播后秒数核对回答。接入模型后可以生成多条草稿，由主播选择和复制。
+
+直播助手默认关闭。StreamHub 提供 Vue 面板、登录鉴权、场次信息和弹幕来源，LiveCopilot 单独运行。现有媒体、礼物、钱包和活动链路可独立使用。首次接入请查看[配置与验证](docs/copilot.md)。
+
 并发治理的实现、配置开关与发布步骤见 [高并发修复手册](docs/high-traffic-hardening.md)，本地依赖集群见 [HA 演练](infra/ha/README.md)，容量验证见 [压测说明](load-tests/README.md)。默认保护上限不等于实测容量。
 
 ## 一、项目描述
@@ -27,6 +32,7 @@ StreamHub 是一个面向高并发场景的直播互动与虚拟礼物平台，�
                     └──────────────┘
 
 浏览器 HTTP ───────> API Gateway:8088 ───> Auth / User / Live
+主播控制台 ────────> API Gateway:8088 ───> LiveCopilot（可选）
 浏览器 WebSocket ──> Realtime Gateway:8090 ──> Live WebSocket
                                              │
                          ┌───────────────────┼───────────────────┐
@@ -50,6 +56,7 @@ API Gateway 负责 HTTP 路由、Token 鉴权、CORS、限流和熔断；Realtim
 | gateway-service | 8088 | HTTP 路由、服务发现、Token 鉴权、CORS、限流、熔断和负载均衡 |
 | realtime-gateway | 8090 | WebSocket 长连接接入、Ticket 鉴权、握手限流和转发 |
 | frontend | 8089 | Vue 单页应用、Nginx 反向代理和多实例服务发现 |
+| LiveCopilot（独立服务） | 8000 | 弹幕同步、分析、会话追问与草稿生成 |
 | SRS | 1935/1985/8080 | RTMP 推流、WebRTC/HTTP-FLV/HLS 播放和媒体管理 |
 
 ### 4. 项目结构
@@ -249,6 +256,8 @@ docker compose logs -f gateway-service live-service realtime-gateway
 端口、本地凭据以及 RocketMQ 消费线程、最大重试次数、Outbox 调度等参数可在 .env 中覆盖，完整示例见 [.env.example](.env.example)。`STREAMHUB_NODE_ID` 是 Live 实例的可读基础名，运行时还会追加随机 boot UUID。数据库迁移会在业务服务启动时由 Flyway 自动执行。
 
 如果前后端分域部署，需要将生产前端域名配置到 `STREAMHUB_ALLOWED_ORIGINS`；默认值仅包含本地 Vite 和前端 Nginx 地址。Gateway 的限流、超时、数据库连接池和 Redis 连接池参数也都可以通过 `.env` 覆盖。
+
+启用助手时，还要按[主播助手接入说明](docs/copilot.md)配置授权房间、独立服务和同步凭据。
 
 ### 3. 快速验证服务
 
